@@ -1,0 +1,429 @@
+name: LFS Build (GitHub-hosted)
+
+# GitHub-hosted, $0 LFS build — replaces Cloud Run Jobs + GCS.
+#
+# Why this exists: the Cloud Run build failed on 2026-12-09 (build
+# #CXZ8TLAY, CONTAINER_PERMISSION_DENIED — the Cloud Run service agent
+# cannot read gcr.io/alfs-bd1e0/lfs-builder:latest). Sam chose a free,
+# non-Google backend and accepted a longer build time.
+#
+# Runner (public repo, free, unlimited minutes):
+#   ubuntu-latest — 4 vCPU / 16 GB RAM / 14 GB disk (documented), 6 h limit.
+#   timeout-minutes below is 360, the hosted limit.
+#
+# Honest limits (read before promising a time):
+#   - A full clean build has NEVER been measured on this runner. The
+#     Oct 2026 plan estimated 45-90 min, but lfs-build.sh itself says
+#     "Chapter 5 will take 2-3 hours", so a clean full build may take
+#     2-4 h. The 6 h cap covers it; the real number comes from the
+#     first full run, not from this file.
+#   - Disk is the binding risk: the Oct 24 artifacts alone are ~5.9 GB
+#     (system 1164 MB + toolchain 2021 MB + ISO 688 MB + vuln-labs
+#     1988 MB), plus sources, extracted build trees and the live
+#     /mnt/lfs tree. The workflow frees hosted-toolcache space first
+#     and fails fast if < 14 GB is free afterwards.
+#   - Caching is best-effort resume, not a rebuild skip: sources are
+#     cached, and /mnt/lfs/tools + the chapter-5 progress file are
+#     cached so a re-run can skip already-built toolchain packages.
+#     A first run is a full clean build.
+#
+# Firestore (live /build/[buildId] status):
+#   The workflow updates builds/{docId} (status RUNNING -> COMPLETED /
+#   FAILED, backend=github-hosted, releaseUrl) ONLY if the repo secret
+#   FIREBASE_SERVICE_ACCOUNT_KEY is set (service-account JSON, same
+#   secret name the web app uses as FIREBASE_SERVICE_ACCOUNT_KEY).
+#   Without it, the step logs a warning and the build still runs and
+#   still publishes to a Release — the Release URL is then the source
+#   of truth, and the web UI will keep showing the old status until
+#   the secret is added. No secret is ever in this file.
+#
+# Artifacts: GitHub Release named build-<build_id>. Each file must be
+# < 2 GiB (enforced by a size guard). No upload-artifact as storage.
+# No Google compute or storage is used at runtime: lfs-build.sh's GCS
+# upload fails gracefully without gsutil (non-fatal by design), and
+# SKIP_GCLOUD_CHECK=true skips the gcloud check (no gcloud here).
+#
+# Safety: workflow_dispatch ONLY. Never add a pull_request trigger
+# (fork risk on self-hosted runners; here it would also let any PR
+# burn free minutes and publish Releases).
+# The web app's dispatcher (lib/github-dispatch.ts) still points at
+# lfs-build-selfhosted.yml — flipping it to this file is a separate,
+# explicit step AFTER a manual mode=full run passes. Nothing in this
+# file changes lib/job-launch.ts or the live site.
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_id:
+        description: "Firestore build id, e.g. web-<docId>"
+        required: true
+        type: string
+      user_id:
+        description: "Firebase UID of the requester"
+        required: false
+        type: string
+      basic_tools:
+        description: "Include basic tools (git/curl/ssh)"
+        required: false
+        default: "true"
+        type: string
+      iso:
+        description: "Master a bootable ISO"
+        required: false
+        default: "true"
+        type: string
+      targets:
+        description: "Comma list, e.g. juice-shop,dvwa,webgoat, or none"
+        required: false
+        default: "none"
+        type: string
+      mode:
+        description: "smoke or full"
+        required: false
+        default: "smoke"
+        type: choice
+        options:
+          - smoke
+          - full
+
+permissions:
+  contents: write  # needed for `gh release create`
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360  # hosted limit is 6h
+    env:
+      BUILD_ID: ${{ inputs.build_id }}
+      PROJECT_ID: alfs-bd1e0
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show runner specs
+        run: |
+          echo "build_id=${{ inputs.build_id }}"
+          echo "user_id=${{ inputs.user_id }}"
+          echo "basic_tools=${{ inputs.basic_tools }}"
+          echo "iso=${{ inputs.iso }}"
+          echo "targets=${{ inputs.targets }}"
+          echo "mode=${{ inputs.mode }}"
+          echo "--- runner ---"
+          whoami
+          hostname
+          uname -a
+          nproc
+          free -h
+          df -h / /tmp
+          echo "--- tools (preinstalled on the runner) ---"
+          for t in gcc g++ make bison flex makeinfo gawk patch diff jq node npm gh; do
+            command -v "$t" >/dev/null && echo "$t: $(command -v "$t")" || echo "$t MISSING"
+          done
+
+      # /mnt/lfs and /tools need root to create on a hosted runner
+      # (the self-hosted WSL runner already owned /mnt/lfs; here it
+      # does not). Everything under /mnt/lfs is then owned by the
+      # runner user, so lfs-build.sh itself never needs sudo.
+      - name: Prepare LFS directories
+        run: |
+          sudo mkdir -p /mnt/lfs /mnt/lfs/sources /mnt/lfs/tools
+          sudo chown -R "$(id -u):$(id -g)" /mnt/lfs
+          if [ ! -e /tools ]; then sudo ln -sfn /mnt/lfs/tools /tools; fi
+          ls -ld /mnt/lfs /tools
+          mkdir -p logs output
+          test -w /mnt/lfs && echo "/mnt/lfs writable" || { echo "BLOCKER: /mnt/lfs not writable"; exit 1; }
+
+      # The documented 14 GB free disk is the binding risk for a full
+      # build (artifacts alone are ~6 GB). Hosted runners ship large
+      # toolcaches we never use; removing them is the standard way to
+      # get real headroom. Fail fast if there is still not enough room
+      # — chapter 5 itself requires 10 GB free on $LFS.
+      - name: Free disk space
+        if: inputs.mode == 'full'
+        run: |
+          echo "--- before ---"
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/hostedtoolcache /usr/local/lib/android /opt/ghc || true
+          sudo apt-get clean || true
+          echo "--- after ---"
+          df -h /
+          FREE_GB=$(df -BG / | tail -1 | awk '{print $4}' | sed 's/G//')
+          echo "Free on /: ${FREE_GB} GB"
+          if [ "$FREE_GB" -lt 14 ]; then
+            echo "BLOCKER: only ${FREE_GB} GB free on / after cleanup; a full LFS build needs 14 GB+ (artifacts alone are ~6 GB)."
+            exit 1
+          fi
+          if [ "$FREE_GB" -lt 25 ]; then
+            echo "WARNING: only ${FREE_GB} GB free; the build may run out of disk mid-way."
+          fi
+
+      # Sources are the tarballs chapter 5 downloads into /mnt/lfs/sources.
+      - name: Cache LFS sources
+        if: inputs.mode == 'full'
+        uses: actions/cache@v4
+        with:
+          path: /mnt/lfs/sources
+          key: lfs-sources-${{ hashFiles('lfs-chapter5-real.sh', 'lfs-build.sh') }}
+          restore-keys: lfs-sources-
+
+      # Resume cache: chapter 5 records finished packages in
+      # /mnt/lfs/.build_progress and skips them on a re-run, so a
+      # cached tools tree + progress file can skip already-built
+      # toolchain packages. First run is always a full clean build.
+      - name: Cache toolchain
+        if: inputs.mode == 'full'
+        uses: actions/cache@v4
+        with:
+          path: |
+            /mnt/lfs/tools
+            /mnt/lfs/.build_progress
+          key: lfs-toolchain-${{ hashFiles('lfs-chapter5-real.sh', 'lfs-build.sh') }}
+          restore-keys: lfs-toolchain-
+
+      # Same dependency list as Dockerfile.cloudrun, minus
+      # google-cloud-cli (not used here) and minus nodejs/npm
+      # (preinstalled on the runner). xorriso + genisoimage are for
+      # the ISO steps; the ISO script would otherwise compile xorriso
+      # from source.
+      - name: Install build dependencies
+        if: inputs.mode == 'full'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bash build-essential gcc g++ make tar gzip xz-utils wget curl \
+            ca-certificates gnupg python3 bison flex texinfo gawk bc cpio \
+            kmod pkg-config cmake unzip rsync perl libelf-dev libssl-dev \
+            dwarves libaio1 libncurses6 xorriso genisoimage
+          sudo rm -rf /var/lib/apt/lists/*
+
+      # firebase-admin is needed by the Firestore status step below.
+      # helpers/node_modules is NOT in git, so install it every run.
+      - name: Install helper dependencies
+        if: inputs.mode == 'full'
+        run: npm ci --prefix helpers
+
+      # Smoke mode: prove dispatch -> runner -> env -> tools -> files,
+      # without compiling anything. This is the default and the safe
+      # first run after this workflow lands.
+      - name: Smoke checks
+        if: inputs.mode == 'smoke'
+        run: |
+          echo "--- syntax check (no execution) ---"
+          for f in lfs-build.sh lfs-chapter5-real.sh build-minimal-bootable.sh lfs-bootable-iso.sh lfs-basic-tools.sh lfs-vulnbox.sh package-lfs-outputs.sh; do
+            bash -n "$f" && echo "$f: syntax OK" || { echo "$f: SYNTAX ERROR"; exit 1; }
+          done
+          echo "--- required tools ---"
+          for t in gcc g++ make bison flex makeinfo gawk patch diff jq node npm gh; do
+            command -v "$t" >/dev/null || { echo "BLOCKER: $t missing on the runner"; exit 1; }
+          done
+          echo "all required tools present"
+          echo "--- LFS paths ---"
+          test -w /mnt/lfs && echo "/mnt/lfs writable" || { echo "BLOCKER: /mnt/lfs not writable"; exit 1; }
+          test -L /tools && echo "/tools -> $(readlink /tools)" || echo "WARNING: /tools symlink missing (full build would create it)"
+          echo "--- disk (chapter 5 requires 10 GB free on /mnt/lfs) ---"
+          df -h / /mnt/lfs
+          FREE_GB=$(df -BG / | tail -1 | awk '{print $4}' | sed 's/G//')
+          if [ "$FREE_GB" -lt 10 ]; then
+            echo "BLOCKER: only ${FREE_GB} GB free on /; a full build needs 10 GB+ before cleanup"
+            exit 1
+          fi
+          echo "--- entry points present ---"
+          for f in lfs-build.sh lfs-chapter5-real.sh build-minimal-bootable.sh lfs-bootable-iso.sh helpers/firestore-logger.js helpers/package.json; do
+            test -f "$f" && echo "$f: present" || { echo "BLOCKER: $f missing"; exit 1; }
+          done
+          echo "SMOKE OK: runner, tools, paths, disk and scripts all check out. No build was run."
+
+      # Write the Firestore status updater once; the RUNNING step and
+      # the final step both use it. It uses firebase-admin from
+      # helpers/node_modules and the repo secret
+      # FIREBASE_SERVICE_ACCOUNT_KEY. Without the secret it logs a
+      # warning and exits 0 — the build is never failed by a missing
+      # Firestore credential.
+      - name: Write Firestore status updater
+        if: inputs.mode == 'full'
+        run: |
+          cat > helpers/update-github-build-status.js <<'EOF'
+          // Updates builds/{docId} for a GitHub-hosted build.
+          // Usage: node helpers/update-github-build-status.js <docId> <status> <releaseUrl> <releaseTag> <errorMessage>
+          // Env: FIREBASE_SERVICE_ACCOUNT_KEY (service-account JSON), PROJECT_ID.
+          // Exits 0 when the secret is absent or Firestore is unreachable:
+          // a status update must never fail the build itself.
+          const admin = require('firebase-admin');
+          const docId = process.argv[2];
+          const status = process.argv[3];
+          const releaseUrl = process.argv[4] || '';
+          const releaseTag = process.argv[5] || '';
+          const errorMessage = process.argv[6] || '';
+          const rawKey = process.env.FIREBASE_SERVICE_ACCOUNT_KEY || '';
+          const projectId = process.env.PROJECT_ID || 'alfs-bd1e0';
+          async function main() {
+            if (!docId || !status) {
+              console.error('usage: update-github-build-status.js <docId> <status> [releaseUrl] [releaseTag] [errorMessage]');
+              process.exit(0);
+            }
+            if (!rawKey) {
+              console.log('[WARN] FIREBASE_SERVICE_ACCOUNT_KEY secret is not set — skipping Firestore status update (build still runs; see the Release URL for the result).');
+              return;
+            }
+            let serviceAccount;
+            try {
+              const cleaned = rawKey.replace(/^\uFEFF/, '').trim().replace(/^['"]|['"]$/g, '');
+              serviceAccount = JSON.parse(cleaned);
+            } catch (e) {
+              console.log('[WARN] FIREBASE_SERVICE_ACCOUNT_KEY is not valid JSON — skipping Firestore status update: ' + e.message);
+              return;
+            }
+            try {
+              admin.initializeApp({ credential: admin.credential.cert(serviceAccount), projectId });
+              const db = admin.firestore();
+              const update = {
+                status,
+                backend: 'github-hosted',
+                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+              };
+              if (status === 'COMPLETED') {
+                update.completedAt = admin.firestore.FieldValue.serverTimestamp();
+                if (releaseUrl) update.releaseUrl = releaseUrl;
+                if (releaseTag) update.releaseTag = releaseTag;
+              }
+              if (errorMessage) {
+                update.error = errorMessage;
+                update.launchError = errorMessage;
+              }
+              await db.collection('builds').doc(docId).set(update, { merge: true });
+              await db.collection('builds').doc(docId).collection('logs').add({
+                buildId: docId,
+                timestamp: admin.firestore.Timestamp.now(),
+                stage: 'github-hosted',
+                status,
+                message: 'GitHub-hosted build ' + status + (releaseUrl ? ' — ' + releaseUrl : '') + (errorMessage ? ' — ' + errorMessage : ''),
+                createdAt: admin.firestore.FieldValue.serverTimestamp(),
+              });
+              console.log('[INFO] Firestore builds/' + docId + ' updated to ' + status);
+              await admin.app().delete();
+            } catch (e) {
+              console.log('[WARN] Firestore status update failed (non-fatal): ' + e.message);
+            }
+          }
+          main();
+          EOF
+          node --check helpers/update-github-build-status.js && echo "Firestore updater: syntax OK"
+
+      - name: Mark build RUNNING in Firestore
+        if: inputs.mode == 'full'
+        env:
+          FIREBASE_SERVICE_ACCOUNT_KEY: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_KEY }}
+        run: |
+          DOC_ID="${BUILD_ID#web-}"
+          echo "Firestore doc id: $DOC_ID (from build_id $BUILD_ID)"
+          node helpers/update-github-build-status.js "$DOC_ID" "RUNNING" "" "" ""
+
+      - name: Full build
+        id: full-build
+        if: inputs.mode == 'full'
+        env:
+          LFS: /mnt/lfs
+          LFS_TGT: x86_64-lfs-linux-gnu
+          PROJECT_ROOT: ${{ github.workspace }}
+          HELPER_SCRIPTS_DIR: ${{ github.workspace }}/helpers
+          LOG_DIR: ${{ github.workspace }}/logs
+          OUTPUT_DIR: ${{ github.workspace }}/output
+          LFS_VERSION: "12.0"
+          # Hosted runner has 4 cores; -j4 matches the hardware.
+          # Do NOT raise this — it thrashes on 4 cores.
+          MAKEFLAGS: -j4
+          ENABLE_FULL_BUILD: "true"
+          ENABLE_BASIC_TOOLS: ${{ inputs.basic_tools }}
+          ENABLE_ISO_BUILD: ${{ inputs.iso }}
+          ENABLE_VULNBOX: ${{ inputs.targets != 'none' }}
+          VULNBOX_PACKAGES: ${{ inputs.targets }}
+          # No gcloud / gsutil on a hosted runner: skip the gcloud
+          # check. Firestore logging inside lfs-build.sh then warns
+          # only; the dedicated Firestore step above/below is the
+          # status channel. GCS upload inside the script is non-fatal
+          # by design and is skipped here.
+          SKIP_GCLOUD_CHECK: "true"
+        run: |
+          mkdir -p logs output
+          echo "Running lfs-build.sh (full clean build; this takes a long time — hosted jobs have a 6h cap)."
+          bash ./lfs-build.sh
+
+      # Collect from BOTH output locations: lfs-build.sh writes the
+      # system/vuln-labs snapshots + manifest to $OUTPUT_DIR
+      # (./output), while package-lfs-outputs.sh writes the toolchain
+      # tarball, ISO, installer script and README to /mnt/lfs/outputs.
+      - name: Publish artifacts to GitHub Release
+        id: release
+        if: inputs.mode == 'full' && steps.full-build.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "Looking for packaged artifacts..."
+          if [ -d /mnt/lfs/outputs ]; then
+            echo "Copying /mnt/lfs/outputs into ./output ..."
+            cp /mnt/lfs/outputs/* ./output/ 2>/dev/null || true
+          fi
+          ls -lh ./output/ || { echo "ERROR: no ./output directory at all"; exit 1; }
+          if [ ! -f "./output/archive-path.txt" ]; then
+            echo "ERROR: ./output/archive-path.txt not found — the build did not package an archive."
+            exit 1
+          fi
+          # GitHub Releases reject files >= 2 GiB. Check every file
+          # before creating the release, so a too-big artifact fails
+          # loudly instead of half-uploading.
+          echo "--- size guard (limit 2 GiB per file) ---"
+          for f in ./output/*; do
+            [ -f "$f" ] || continue
+            SIZE=$(stat -c%s "$f")
+            echo "$f: $SIZE bytes"
+            if [ "$SIZE" -ge 2147483648 ]; then
+              echo "ERROR: $f is $SIZE bytes (>= 2 GiB) — GitHub Releases cannot host it. Split it or drop it before retrying."
+              exit 1
+            fi
+          done
+          TAG="build-${{ inputs.build_id }}"
+          echo "Creating Release $TAG ..."
+          # shellcheck disable=SC2086
+          gh release create "$TAG" ./output/* \
+            --title "LFS build ${{ inputs.build_id }}" \
+            --notes "GitHub-hosted LFS build (ubuntu-latest, free). build_id=${{ inputs.build_id }}, user_id=${{ inputs.user_id }}, basic_tools=${{ inputs.basic_tools }}, iso=${{ inputs.iso }}, targets=${{ inputs.targets }}. Built on GitHub-hosted runner, no Google Cloud." \
+            || gh release upload "$TAG" ./output/* --clobber
+          RELEASE_URL=$(gh release view "$TAG" --json url --jq .url)
+          echo "Release URL: $RELEASE_URL"
+          echo "release_url=$RELEASE_URL" >> "$GITHUB_OUTPUT"
+          echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Update Firestore status (final)
+        if: always() && inputs.mode == 'full'
+        env:
+          FIREBASE_SERVICE_ACCOUNT_KEY: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_KEY }}
+        run: |
+          DOC_ID="${BUILD_ID#web-}"
+          if [ "${{ steps.full-build.outcome }}" = "success" ] && [ "${{ steps.release.outcome }}" = "success" ]; then
+            STATUS="COMPLETED"
+            RELEASE_URL="${{ steps.release.outputs.release_url }}"
+            RELEASE_TAG="${{ steps.release.outputs.release_tag }}"
+            ERROR_MSG=""
+          elif [ "${{ steps.full-build.outcome }}" = "success" ]; then
+            STATUS="FAILED"
+            RELEASE_URL=""
+            RELEASE_TAG=""
+            ERROR_MSG="Build compiled but the GitHub Release step (${{ steps.release.outcome }}) did not succeed"
+          else
+            STATUS="FAILED"
+            RELEASE_URL=""
+            RELEASE_TAG=""
+            ERROR_MSG="GitHub-hosted build failed (full-build outcome: ${{ steps.full-build.outcome }})"
+          fi
+          echo "Final status: $STATUS"
+          node helpers/update-github-build-status.js "$DOC_ID" "$STATUS" "$RELEASE_URL" "$RELEASE_TAG" "$ERROR_MSG"
+
+      # Diagnostics only — logs, not build artifacts. Never used as
+      # artifact storage; the Release above is the storage.
+      - name: Upload build logs on failure
+        if: failure() && inputs.mode == 'full'
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs-${{ inputs.build_id }}
+          path: logs/
+          retention-days: 7
