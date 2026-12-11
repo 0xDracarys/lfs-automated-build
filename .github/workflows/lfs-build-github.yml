@@ -185,6 +185,11 @@ jobs:
       # (preinstalled on the runner). xorriso + genisoimage are for
       # the ISO steps; the ISO script would otherwise compile xorriso
       # from source.
+      # NOTE (2026-12-11): ubuntu-latest is 24.04 (Noble). libaio1 was renamed
+      # libaio1t64 in the 64-bit time_t transition; 'libaio1' has no install
+      # candidate on Noble and apt fails with exit code 100 in seconds.
+      # If the run log says "E: Package 'libaio1' has no installation candidate",
+      # this is the fix. Re-check the log before re-triggering.
       - name: Install build dependencies
         if: inputs.mode == 'full'
         run: |
@@ -193,7 +198,7 @@ jobs:
             bash build-essential gcc g++ make tar gzip xz-utils wget curl \
             ca-certificates gnupg python3 bison flex texinfo gawk bc cpio \
             kmod pkg-config cmake unzip rsync perl libelf-dev libssl-dev \
-            dwarves libaio1 libncurses6 xorriso genisoimage
+            dwarves libaio1t64 libncurses6 xorriso genisoimage
           sudo rm -rf /var/lib/apt/lists/*
 
       # firebase-admin is needed by the Firestore status step below.
