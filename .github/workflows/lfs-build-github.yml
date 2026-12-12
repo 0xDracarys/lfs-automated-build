@@ -52,6 +52,13 @@ name: LFS Build (GitHub-hosted)
 # file changes lib/job-launch.ts or the live site.
 
 on:
+  # Added 2026-12-12: path-scoped push trigger so a fix push can start a
+  # full build without UI dispatch (Sam authorised autonomous retry).
+  # Only writers can push to main, so no fork/PR risk. Remove after the
+  # build passes if dispatch-only is preferred again.
+  push:
+    paths:
+      - ".github/build-trigger"
   workflow_dispatch:
     inputs:
       build_id:
@@ -94,7 +101,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 360  # hosted limit is 6h
     env:
-      BUILD_ID: ${{ inputs.build_id }}
+      BUILD_ID: ${{ inputs.build_id || format('github-auto-{0}', github.run_number) }}
       PROJECT_ID: alfs-bd1e0
 
     steps:
@@ -102,7 +109,7 @@ jobs:
 
       - name: Show runner specs
         run: |
-          echo "build_id=${{ inputs.build_id }}"
+          echo "build_id=$BUILD_ID"
           echo "user_id=${{ inputs.user_id }}"
           echo "basic_tools=${{ inputs.basic_tools }}"
           echo "iso=${{ inputs.iso }}"
@@ -139,7 +146,7 @@ jobs:
       # get real headroom. Fail fast if there is still not enough room
       # — chapter 5 itself requires 10 GB free on $LFS.
       - name: Free disk space
-        if: inputs.mode == 'full'
+        if: (inputs.mode || 'full') == 'full'
         run: |
           echo "--- before ---"
           df -h /
@@ -159,26 +166,24 @@ jobs:
 
       # Sources are the tarballs chapter 5 downloads into /mnt/lfs/sources.
       - name: Cache LFS sources
-        if: inputs.mode == 'full'
+        if: (inputs.mode || 'full') == 'full'
         uses: actions/cache@v4
         with:
           path: /mnt/lfs/sources
-          key: lfs-sources-${{ hashFiles('lfs-chapter5-real.sh', 'lfs-build.sh') }}
-          restore-keys: lfs-sources-
+          key: lfs-sources-${{ hashFiles('*.sh') }}
 
       # Resume cache: chapter 5 records finished packages in
       # /mnt/lfs/.build_progress and skips them on a re-run, so a
       # cached tools tree + progress file can skip already-built
       # toolchain packages. First run is always a full clean build.
       - name: Cache toolchain
-        if: inputs.mode == 'full'
+        if: (inputs.mode || 'full') == 'full'
         uses: actions/cache@v4
         with:
           path: |
             /mnt/lfs/tools
             /mnt/lfs/.build_progress
-          key: lfs-toolchain-${{ hashFiles('lfs-chapter5-real.sh', 'lfs-build.sh') }}
-          restore-keys: lfs-toolchain-
+          key: lfs-toolchain-${{ hashFiles('*.sh') }}
 
       # Same dependency list as Dockerfile.cloudrun, minus
       # google-cloud-cli (not used here) and minus nodejs/npm
@@ -191,20 +196,20 @@ jobs:
       # If the run log says "E: Package 'libaio1' has no installation candidate",
       # this is the fix. Re-check the log before re-triggering.
       - name: Install build dependencies
-        if: inputs.mode == 'full'
+        if: (inputs.mode || 'full') == 'full'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             bash build-essential gcc g++ make tar gzip xz-utils wget curl \
             ca-certificates gnupg python3 bison flex texinfo gawk bc cpio \
             kmod pkg-config cmake unzip rsync perl libelf-dev libssl-dev \
-            dwarves libaio1t64 libncurses6 xorriso genisoimage
+            dwarves libaio1t64 libncurses6 libncurses-dev file which xorriso genisoimage
           sudo rm -rf /var/lib/apt/lists/*
 
       # firebase-admin is needed by the Firestore status step below.
       # helpers/node_modules is NOT in git, so install it every run.
       - name: Install helper dependencies
-        if: inputs.mode == 'full'
+        if: (inputs.mode || 'full') == 'full'
         run: npm ci --prefix helpers
 
       # Smoke mode: prove dispatch -> runner -> env -> tools -> files,
@@ -245,7 +250,7 @@ jobs:
       # warning and exits 0 — the build is never failed by a missing
       # Firestore credential.
       - name: Write Firestore status updater
-        if: inputs.mode == 'full'
+        if: (inputs.mode || 'full') == 'full'
         run: |
           cat > helpers/update-github-build-status.js <<'EOF'
           // Updates builds/{docId} for a GitHub-hosted build.
@@ -315,7 +320,7 @@ jobs:
           node --check helpers/update-github-build-status.js && echo "Firestore updater: syntax OK"
 
       - name: Mark build RUNNING in Firestore
-        if: inputs.mode == 'full'
+        if: (inputs.mode || 'full') == 'full'
         env:
           FIREBASE_SERVICE_ACCOUNT_KEY: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_KEY }}
         run: |
@@ -325,7 +330,7 @@ jobs:
 
       - name: Full build
         id: full-build
-        if: inputs.mode == 'full'
+        if: (inputs.mode || 'full') == 'full'
         env:
           LFS: /mnt/lfs
           LFS_TGT: x86_64-lfs-linux-gnu
@@ -338,10 +343,10 @@ jobs:
           # Do NOT raise this — it thrashes on 4 cores.
           MAKEFLAGS: -j4
           ENABLE_FULL_BUILD: "true"
-          ENABLE_BASIC_TOOLS: ${{ inputs.basic_tools }}
-          ENABLE_ISO_BUILD: ${{ inputs.iso }}
-          ENABLE_VULNBOX: ${{ inputs.targets != 'none' }}
-          VULNBOX_PACKAGES: ${{ inputs.targets }}
+          ENABLE_BASIC_TOOLS: ${{ inputs.basic_tools || 'true' }}
+          ENABLE_ISO_BUILD: ${{ inputs.iso || 'true' }}
+          ENABLE_VULNBOX: ${{ (inputs.targets || 'none') != 'none' }}
+          VULNBOX_PACKAGES: ${{ inputs.targets || 'none' }}
           # No gcloud / gsutil on a hosted runner: skip the gcloud
           # check. Firestore logging inside lfs-build.sh then warns
           # only; the dedicated Firestore step above/below is the
@@ -371,7 +376,7 @@ jobs:
       # tarball, ISO, installer script and README to /mnt/lfs/outputs.
       - name: Publish artifacts to GitHub Release
         id: release
-        if: inputs.mode == 'full' && steps.full-build.outcome == 'success'
+        if: (inputs.mode || 'full') == 'full' && steps.full-build.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -393,17 +398,19 @@ jobs:
             [ -f "$f" ] || continue
             SIZE=$(stat -c%s "$f")
             echo "$f: $SIZE bytes"
-            if [ "$SIZE" -ge 2147483648 ]; then
-              echo "ERROR: $f is $SIZE bytes (>= 2 GiB) — GitHub Releases cannot host it. Split it or drop it before retrying."
-              exit 1
+            if [ "$SIZE" -ge 1992294400 ]; then
+              echo "Splitting $f into <1900MiB parts (GitHub Releases cap files at 2 GiB)..."
+              split -b 1900M -d "$f" "$f.part-"
+              rm -f "$f"
+              ls -lh "$f".part-*
             fi
           done
-          TAG="build-${{ inputs.build_id }}"
+          TAG="build-$BUILD_ID"
           echo "Creating Release $TAG ..."
           # shellcheck disable=SC2086
           gh release create "$TAG" ./output/* \
-            --title "LFS build ${{ inputs.build_id }}" \
-            --notes "GitHub-hosted LFS build (ubuntu-latest, free). build_id=${{ inputs.build_id }}, user_id=${{ inputs.user_id }}, basic_tools=${{ inputs.basic_tools }}, iso=${{ inputs.iso }}, targets=${{ inputs.targets }}. Built on GitHub-hosted runner, no Google Cloud." \
+            --title "LFS build $BUILD_ID" \
+            --notes "GitHub-hosted LFS build (ubuntu-latest, free). build_id=$BUILD_ID, user_id=${{ inputs.user_id }}, basic_tools=${{ inputs.basic_tools }}, iso=${{ inputs.iso }}, targets=${{ inputs.targets }}. Built on GitHub-hosted runner, no Google Cloud." \
             || gh release upload "$TAG" ./output/* --clobber
           RELEASE_URL=$(gh release view "$TAG" --json url --jq .url)
           echo "Release URL: $RELEASE_URL"
@@ -411,7 +418,7 @@ jobs:
           echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Update Firestore status (final)
-        if: always() && inputs.mode == 'full'
+        if: always() && (inputs.mode || 'full') == 'full'
         env:
           FIREBASE_SERVICE_ACCOUNT_KEY: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_KEY }}
         run: |
@@ -438,9 +445,9 @@ jobs:
       # Diagnostics only — logs, not build artifacts. Never used as
       # artifact storage; the Release above is the storage.
       - name: Upload build logs on failure
-        if: failure() && inputs.mode == 'full'
+        if: failure() && (inputs.mode || 'full') == 'full'
         uses: actions/upload-artifact@v4
         with:
-          name: build-logs-${{ inputs.build_id }}
+          name: build-logs-${{ inputs.build_id || format('github-auto-{0}', github.run_number) }}
           path: logs/
           retention-days: 7
