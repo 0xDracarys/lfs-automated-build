@@ -348,6 +348,15 @@ jobs:
           # status channel. GCS upload inside the script is non-fatal
           # by design and is skipped here.
           SKIP_GCLOUD_CHECK: "true"
+          # Host gcc is 15 (C23 default): () in old declarations means
+          # (void), which breaks bash-5.2.15 mkbuiltins (host-built) and
+          # risks other Ch.6 host tools. Force pre-C23 semantics for
+          # target and build-machine compiles. Neither lfs-build.sh nor
+          # build-minimal-bootable.sh overrides these variables.
+          CFLAGS: "-std=gnu17 -O2"
+          CXXFLAGS: "-std=gnu++17 -O2"
+          CFLAGS_FOR_BUILD: "-std=gnu17 -O2"
+          CXXFLAGS_FOR_BUILD: "-std=gnu++17 -O2"
         run: |
           mkdir -p logs output
           echo "Running lfs-build.sh (full clean build; this takes a long time — hosted jobs have a 6h cap)."
