@@ -47,21 +47,21 @@ log "[1/5] Compiling Linux $KVER for real boot (this takes ~10-15 min)..."
 }
 cd "$SRC/linux-$KVER"
 make mrproper >> "$BUILDLOG" 2>&1
-make defconfig >> "$BUILDLOG" 2>&1 || fatal "defconfig"
+make CROSS_COMPILE="$LFS/tools/bin/${LFS_TGT}-" defconfig >> "$BUILDLOG" 2>&1 || fatal "defconfig"
 ./scripts/config --set-val CONFIG_SYSTEM_TRUSTED_KEYS "" >> "$BUILDLOG" 2>&1 || true
-make -j12 bzImage >> "$BUILDLOG" 2>&1 || fatal "bzImage build"
+make CROSS_COMPILE="$LFS/tools/bin/${LFS_TGT}-" -j4 bzImage >> "$BUILDLOG" 2>&1 || fatal "bzImage build"
 log "✅ bzImage done"
 
 # v3.0 lesson: `make modules_install` needs modules.order, which exists only
 # after `make modules` — building only bzImage made __modinst_pre die with
 #   sed: can't read modules.order: No such file or directory
-make -j12 modules >> "$BUILDLOG" 2>&1 || fatal "modules build"
+make CROSS_COMPILE="$LFS/tools/bin/${LFS_TGT}-" -j4 modules >> "$BUILDLOG" 2>&1 || fatal "modules build"
 log "✅ modules built"
 
 log "[2/5] Installing kernel into \$LFS/boot + stripped modules..."
 mkdir -p "$LFS/boot"
 cp arch/x86/boot/bzImage "$LFS/boot/vmlinuz-$KVER" || fatal "vmlinuz copy"
-INSTALL_MOD_STRIP=1 make INSTALL_MOD_PATH="$LFS" modules_install >> "$BUILDLOG" 2>&1 \
+INSTALL_MOD_STRIP=1 make CROSS_COMPILE="$LFS/tools/bin/${LFS_TGT}-" INSTALL_MOD_PATH="$LFS" modules_install >> "$BUILDLOG" 2>&1 \
     || fatal "modules_install"
 log "✅ kernel + modules in \$LFS"
 
@@ -157,7 +157,7 @@ if ! command -v xorriso >/dev/null 2>&1 && [ ! -x /usr/local/bin/xorriso ]; then
     XDIR=$(find "$SRC" -maxdepth 1 -type d -name 'xorriso-*' | head -1)
     cd "$XDIR"
     ./configure --prefix=/usr/local >> "$BUILDLOG" 2>&1 || fatal "xorriso configure"
-    make -j12 >> "$BUILDLOG" 2>&1 || fatal "xorriso make"
+    make -j4 >> "$BUILDLOG" 2>&1 || fatal "xorriso make"
     make install >> "$BUILDLOG" 2>&1 || fatal "xorriso install"
 fi
 export PATH="/usr/local/bin:$PATH"

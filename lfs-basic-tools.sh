@@ -66,7 +66,7 @@ download zlib-1.3.tar.gz "https://zlib.net/fossils/zlib-1.3.tar.gz" \
 extract zlib-1.3.tar.gz zlib-1.3
 cd "$SRC/zlib-1.3"
 CHOST="$LFS_TGT" ./configure --prefix=/usr >> "$BUILDLOG" 2>&1 || fatal "zlib configure"
-make -j12 >> "$BUILDLOG" 2>&1 || fatal "zlib make"
+make -j4 >> "$BUILDLOG" 2>&1 || fatal "zlib make"
 make DESTDIR="$LFS" install >> "$BUILDLOG" 2>&1 || fatal "zlib install"
 log "✅ zlib"
 
@@ -82,7 +82,7 @@ cd "$SRC/openssl-3.1.4"
 # relocate any lib64 stragglers as a safety net.
 ./Configure linux-x86_64 --cross-compile-prefix="${LFS_TGT}-" --prefix=/usr \
     --libdir=lib --openssldir=/etc/ssl shared no-tests >> "$BUILDLOG" 2>&1 || fatal "openssl Configure"
-make -j12 >> "$BUILDLOG" 2>&1 || fatal "openssl make"
+make -j4 >> "$BUILDLOG" 2>&1 || fatal "openssl make"
 make DESTDIR="$LFS" install_sw >> "$BUILDLOG" 2>&1 || fatal "openssl install"
 if [ -d "$LFS/usr/lib64" ] && [ ! -e "$LFS/usr/lib/libssl.so.3" ]; then
     cp -a "$LFS/usr/lib64/"libssl.so* "$LFS/usr/lib64/"libcrypto.so* "$LFS/usr/lib/" 2>/dev/null
@@ -109,7 +109,7 @@ cd "$SRC/curl-8.5.0"
     --without-libidn2 --without-nghttp2 --without-brotli --without-zstd \
     --disable-ftp --disable-ldap --disable-ldaps --disable-rtsp >> "$BUILDLOG" 2>&1 \
     || fatal "curl configure"
-make -j12 >> "$BUILDLOG" 2>&1 || fatal "curl make"
+make -j4 >> "$BUILDLOG" 2>&1 || fatal "curl make"
 make DESTDIR="$LFS" install >> "$BUILDLOG" 2>&1 || fatal "curl install"
 log "✅ curl"
 
@@ -120,7 +120,7 @@ download expat-2.5.0.tar.gz \
 extract expat-2.5.0.tar.gz expat-2.5.0
 cd "$SRC/expat-2.5.0"
 ./configure --host="$LFS_TGT" --prefix=/usr >> "$BUILDLOG" 2>&1 || fatal "expat configure"
-make -j12 >> "$BUILDLOG" 2>&1 || fatal "expat make"
+make -j4 >> "$BUILDLOG" 2>&1 || fatal "expat make"
 make DESTDIR="$LFS" install >> "$BUILDLOG" 2>&1 || fatal "expat install"
 log "✅ expat"
 
@@ -140,7 +140,7 @@ cd "$SRC/git-2.43.0"
 # provides — the build died at po/*.mo ("msgfmt: not found") after spending
 # its whole budget compiling objects. NO_GETTEXT skips the po/ subtree
 # entirely (git messages stay in English — fine for a practice system).
-make -j12 NO_GETTEXT=1 NO_TCLTK=1 >> "$BUILDLOG" 2>&1 || fatal "git make"
+make -j4 NO_GETTEXT=1 NO_TCLTK=1 >> "$BUILDLOG" 2>&1 || fatal "git make"
 make DESTDIR="$LFS" NO_GETTEXT=1 NO_TCLTK=1 install >> "$BUILDLOG" 2>&1 || fatal "git install"
 log "✅ git"
 
@@ -178,7 +178,7 @@ cd "$SRC/iproute2-6.4.0"
 # conditional on Berkeley DB, so plain SUBDIRS is safe. (A direct
 # `make -C misc ss` misses include flags — don't do that.)
 PKG_CONFIG=false ./configure >> "$BUILDLOG" 2>&1 || fatal "iproute2 configure"
-make CC="${LFS_TGT}-gcc" HOSTCC=gcc SUBDIRS="lib ip misc" -j12 >> "$BUILDLOG" 2>&1 || fatal "iproute2 make"
+make CC="${LFS_TGT}-gcc" HOSTCC=gcc SUBDIRS="lib ip misc" -j4 >> "$BUILDLOG" 2>&1 || fatal "iproute2 make"
 make SUBDIRS="lib ip misc" DESTDIR="$LFS" SBINDIR=/usr/sbin install >> "$BUILDLOG" 2>&1 || fatal "iproute2 install"
 log "✅ iproute2 (ip, ss installed)"
 
@@ -210,7 +210,7 @@ cd "$SRC/ncurses-6.4"
     --with-cxx-shared --enable-pc-files --enable-widec \
     --with-default-terminfo-dir=/usr/share/terminfo \
     >> "$BUILDLOG" 2>&1 || fatal "ncurses configure"
-make -j12 >> "$BUILDLOG" 2>&1 || fatal "ncurses make"
+make -j4 >> "$BUILDLOG" 2>&1 || fatal "ncurses make"
 make DESTDIR="$LFS" install >> "$BUILDLOG" 2>&1 || fatal "ncurses install"
 log "✅ ncurses (widec shared libs + terminfo)"
 
@@ -228,7 +228,7 @@ cd "$SRC/procps-ng-4.0.3" 2>/dev/null || cd "$SRC/procps-v4.0.3" || fatal "procp
 log "   using $(basename "$PWD")"
     ./configure --host="$LFS_TGT" --prefix=/usr --disable-kill --without-systemd \
     >> "$BUILDLOG" 2>&1 || fatal "procps configure"
-make -j12 >> "$BUILDLOG" 2>&1 || fatal "procps make"
+make -j4 >> "$BUILDLOG" 2>&1 || fatal "procps make"
 make DESTDIR="$LFS" install >> "$BUILDLOG" 2>&1 || fatal "procps install"
 log "✅ procps (free works now)"
 
@@ -259,7 +259,7 @@ if ./configure --host="$LFS_TGT" --prefix=/usr \
         --enable-kill \
         --disable-nls --without-python --without-systemd --disable-bash-completion \
         >> "$BUILDLOG" 2>&1 \
-   && make -j12 >> "$BUILDLOG" 2>&1 \
+   && make -j4 >> "$BUILDLOG" 2>&1 \
    && make DESTDIR="$LFS" install >> "$BUILDLOG" 2>&1; then
     log "✅ util-linux (mount/umount/blkid/kill)"
 else
@@ -283,7 +283,7 @@ download which-2.21.tar.gz \
 extract which-2.21.tar.gz which-2.21
 cd "$SRC/which-2.21"
 ./configure --host="$LFS_TGT" --prefix=/usr >> "$BUILDLOG" 2>&1 || fatal "which configure"
-make -j12 >> "$BUILDLOG" 2>&1 || fatal "which make"
+make -j4 >> "$BUILDLOG" 2>&1 || fatal "which make"
 make DESTDIR="$LFS" install >> "$BUILDLOG" 2>&1 || fatal "which install"
 log "✅ which"
 
@@ -294,7 +294,7 @@ download less-643.tar.gz \
 extract less-643.tar.gz less-643
 cd "$SRC/less-643"
 ./configure --host="$LFS_TGT" --prefix=/usr >> "$BUILDLOG" 2>&1 || fatal "less configure"
-make -j12 >> "$BUILDLOG" 2>&1 || fatal "less make"
+make -j4 >> "$BUILDLOG" 2>&1 || fatal "less make"
 make DESTDIR="$LFS" install >> "$BUILDLOG" 2>&1 || fatal "less install"
 log "✅ less"
 
@@ -306,7 +306,7 @@ extract strace-6.6.tar.xz strace-6.6
 cd "$SRC/strace-6.6"
 ./configure --host="$LFS_TGT" --prefix=/usr --without-libselinux \
     >> "$BUILDLOG" 2>&1 || fatal "strace configure"
-make -j12 >> "$BUILDLOG" 2>&1 || fatal "strace make"
+make -j4 >> "$BUILDLOG" 2>&1 || fatal "strace make"
 make DESTDIR="$LFS" install >> "$BUILDLOG" 2>&1 || fatal "strace install"
 log "✅ strace"
 
@@ -333,7 +333,7 @@ download htop-3.2.2.tar.xz \
 extract htop-3.2.2.tar.xz htop-3.2.2
 cd "$SRC/htop-3.2.2"
 ./configure --host="$LFS_TGT" --prefix=/usr >> "$BUILDLOG" 2>&1 || fatal "htop configure"
-make -j12 >> "$BUILDLOG" 2>&1 || fatal "htop make"
+make -j4 >> "$BUILDLOG" 2>&1 || fatal "htop make"
 make DESTDIR="$LFS" install >> "$BUILDLOG" 2>&1 || fatal "htop install"
 log "✅ htop"
 
@@ -344,7 +344,7 @@ download nano-7.2.tar.xz \
 extract nano-7.2.tar.xz nano-7.2
 cd "$SRC/nano-7.2"
 ./configure --host="$LFS_TGT" --prefix=/usr >> "$BUILDLOG" 2>&1 || fatal "nano configure"
-make -j12 >> "$BUILDLOG" 2>&1 || fatal "nano make"
+make -j4 >> "$BUILDLOG" 2>&1 || fatal "nano make"
 make DESTDIR="$LFS" install >> "$BUILDLOG" 2>&1 || fatal "nano install"
 log "✅ nano"
 

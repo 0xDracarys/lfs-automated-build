@@ -90,7 +90,7 @@ cd "$LFS/sources/m4-1.4.19"
 log "Configuring M4..."
 ./configure --prefix=/usr --host=$LFS_TGT --build=$(build-aux/config.guess) >> "$BUILDLOG" 2>&1
 log "Building M4..."
-make -j12 >> "$BUILDLOG" 2>&1
+make -j4 >> "$BUILDLOG" 2>&1
 log "Installing M4..."
 make DESTDIR=$LFS install >> "$BUILDLOG" 2>&1
 log "✅ M4 complete!"
@@ -122,7 +122,7 @@ log "Configuring Ncurses..."
         --disable-stripping \
         --enable-widec >> "$BUILDLOG" 2>&1
     log "Building Ncurses..."
-make -j12 >> "$BUILDLOG" 2>&1
+make -j4 >> "$BUILDLOG" 2>&1
 log "Installing Ncurses..."
 make DESTDIR=$LFS TIC_PATH=$(pwd)/build/progs/tic install >> "$BUILDLOG" 2>&1
 echo "INPUT(-lncursesw)" > $LFS/usr/lib/libncurses.so
@@ -140,7 +140,7 @@ log "Configuring Bash..."
     --build=$(sh support/config.guess) \
     --without-bash-malloc >> "$BUILDLOG" 2>&1
 log "Building Bash..."
-make -j12 >> "$BUILDLOG" 2>&1
+make -j4 >> "$BUILDLOG" 2>&1
 log "Installing Bash..."
 make DESTDIR=$LFS install >> "$BUILDLOG" 2>&1
 ln -svf bash $LFS/usr/bin/sh
@@ -159,7 +159,7 @@ log "Configuring Coreutils..."
     --enable-install-program=hostname \
     --enable-no-install-program=kill,uptime >> "$BUILDLOG" 2>&1
 log "Building Coreutils..."
-make -j12 >> "$BUILDLOG" 2>&1
+make -j4 >> "$BUILDLOG" 2>&1
 log "Installing Coreutils..."
 make DESTDIR=$LFS install >> "$BUILDLOG" 2>&1
 # Move to proper location
@@ -178,7 +178,7 @@ cd "$LFS/sources/diffutils-3.10"
 log "Configuring Diffutils..."
 ./configure --prefix=/usr --host=$LFS_TGT --build=$(./build-aux/config.guess) >> "$BUILDLOG" 2>&1
 log "Building Diffutils..."
-make -j12 >> "$BUILDLOG" 2>&1
+make -j4 >> "$BUILDLOG" 2>&1
 log "Installing Diffutils..."
 make DESTDIR=$LFS install >> "$BUILDLOG" 2>&1
 log "✅ Diffutils complete!"
@@ -194,13 +194,13 @@ mkdir -p build-native
 cd build-native
 log "Building native File for host..."
 ../configure --disable-bzlib --disable-libseccomp --disable-xzlib --disable-zlib >> "$BUILDLOG" 2>&1
-make -j12 >> "$BUILDLOG" 2>&1
+make -j4 >> "$BUILDLOG" 2>&1
 cd ..
 # Now build target version
 log "Configuring File for target..."
 ./configure --prefix=/usr --host=$LFS_TGT --build=$(./config.guess) >> "$BUILDLOG" 2>&1
 log "Building File..."
-make FILE_COMPILE=$(pwd)/build-native/src/file -j12 >> "$BUILDLOG" 2>&1
+make FILE_COMPILE=$(pwd)/build-native/src/file -j4 >> "$BUILDLOG" 2>&1
 log "Installing File..."
 make DESTDIR=$LFS install >> "$BUILDLOG" 2>&1
 rm -v $LFS/usr/lib/libmagic.la || true
@@ -218,7 +218,7 @@ log "Configuring Findutils..."
     --host=$LFS_TGT \
     --build=$(build-aux/config.guess) >> "$BUILDLOG" 2>&1
 log "Building Findutils..."
-make -j12 >> "$BUILDLOG" 2>&1
+make -j4 >> "$BUILDLOG" 2>&1
 log "Installing Findutils..."
 make DESTDIR=$LFS install >> "$BUILDLOG" 2>&1
 log "✅ Findutils complete!"
@@ -233,7 +233,7 @@ log "Configuring Gawk..."
 sed -i 's/extras//' Makefile.in
 ./configure --prefix=/usr --host=$LFS_TGT --build=$(build-aux/config.guess) >> "$BUILDLOG" 2>&1
 log "Building Gawk..."
-make -j12 >> "$BUILDLOG" 2>&1
+make -j4 >> "$BUILDLOG" 2>&1
 log "Installing Gawk..."
 make DESTDIR=$LFS install >> "$BUILDLOG" 2>&1
 log "✅ Gawk complete!"
@@ -247,7 +247,7 @@ cd "$LFS/sources/grep-3.11"
 log "Configuring Grep..."
 ./configure --prefix=/usr --host=$LFS_TGT --build=$(./build-aux/config.guess) >> "$BUILDLOG" 2>&1
 log "Building Grep..."
-make -j12 >> "$BUILDLOG" 2>&1
+make -j4 >> "$BUILDLOG" 2>&1
 log "Installing Grep..."
 make DESTDIR=$LFS install >> "$BUILDLOG" 2>&1
 log "✅ Grep complete!"
@@ -261,7 +261,7 @@ cd "$LFS/sources/gzip-1.13"
 log "Configuring Gzip..."
 ./configure --prefix=/usr --host=$LFS_TGT >> "$BUILDLOG" 2>&1
 log "Building Gzip..."
-make -j12 >> "$BUILDLOG" 2>&1
+make -j4 >> "$BUILDLOG" 2>&1
 log "Installing Gzip..."
 make DESTDIR=$LFS install >> "$BUILDLOG" 2>&1
 log "✅ Gzip complete!"
@@ -278,7 +278,7 @@ log "Configuring Make..."
     --host=$LFS_TGT \
     --build=$(build-aux/config.guess) >> "$BUILDLOG" 2>&1
 log "Building Make..."
-make -j12 >> "$BUILDLOG" 2>&1
+make -j4 >> "$BUILDLOG" 2>&1
 log "Installing Make..."
 make DESTDIR=$LFS install >> "$BUILDLOG" 2>&1
 log "✅ Make complete!"
@@ -292,7 +292,7 @@ cd "$LFS/sources/patch-2.7.6"
 log "Configuring Patch..."
 ./configure --prefix=/usr --host=$LFS_TGT --build=$(build-aux/config.guess) >> "$BUILDLOG" 2>&1
 log "Building Patch..."
-make -j12 >> "$BUILDLOG" 2>&1
+make -j4 >> "$BUILDLOG" 2>&1
 log "Installing Patch..."
 make DESTDIR=$LFS install >> "$BUILDLOG" 2>&1
 log "✅ Patch complete!"
@@ -306,7 +306,7 @@ cd "$LFS/sources/sed-4.9"
 log "Configuring Sed..."
 ./configure --prefix=/usr --host=$LFS_TGT --build=$(./build-aux/config.guess) >> "$BUILDLOG" 2>&1
 log "Building Sed..."
-make -j12 >> "$BUILDLOG" 2>&1
+make -j4 >> "$BUILDLOG" 2>&1
 log "Installing Sed..."
 make DESTDIR=$LFS install >> "$BUILDLOG" 2>&1
 log "✅ Sed complete!"
@@ -322,7 +322,7 @@ log "Configuring Tar..."
     --host=$LFS_TGT \
     --build=$(build-aux/config.guess) >> "$BUILDLOG" 2>&1
 log "Building Tar..."
-make -j12 >> "$BUILDLOG" 2>&1
+make -j4 >> "$BUILDLOG" 2>&1
 log "Installing Tar..."
 make DESTDIR=$LFS install >> "$BUILDLOG" 2>&1
 log "✅ Tar complete!"
@@ -339,7 +339,7 @@ log "Configuring Xz..."
     --build=$(build-aux/config.guess) \
     --disable-static >> "$BUILDLOG" 2>&1
 log "Building Xz..."
-make -j12 >> "$BUILDLOG" 2>&1
+make -j4 >> "$BUILDLOG" 2>&1
 log "Installing Xz..."
 make DESTDIR=$LFS install >> "$BUILDLOG" 2>&1
 rm -v $LFS/usr/lib/liblzma.la || true
@@ -368,7 +368,7 @@ fi
     --disable-werror \
     --enable-64-bit-bfd >> "$BUILDLOG" 2>&1
 log "Building Binutils Pass 2..."
-make -j12 >> "$BUILDLOG" 2>&1
+make -j4 >> "$BUILDLOG" 2>&1
 log "Installing Binutils Pass 2..."
 make DESTDIR=$LFS install >> "$BUILDLOG" 2>&1
 rm -v $LFS/usr/lib/lib{bfd,ctf,ctf-nobfd,opcodes,sframe}.{a,la} || true
@@ -425,7 +425,7 @@ fi
     --disable-libvtv \
     --enable-languages=c,c++ >> "$BUILDLOG" 2>&1
 log "Building GCC Pass 2... (this takes a while!)"
-make -j12 >> "$BUILDLOG" 2>&1
+make -j4 >> "$BUILDLOG" 2>&1
 log "Installing GCC Pass 2..."
 make DESTDIR=$LFS install >> "$BUILDLOG" 2>&1
 ln -sv gcc $LFS/usr/bin/cc

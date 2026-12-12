@@ -1299,9 +1299,9 @@ if [ $? -eq 0 ]; then
     # Call packaging script (create_output_archive cds into $LFS_MNT, so a
     # relative ./ lookup fails — resolve against the script's own directory).
     if [ -f "/app/package-lfs-outputs.sh" ]; then
-        bash /app/package-lfs-outputs.sh
+        bash /app/package-lfs-outputs.sh || echo "Warning: packaging failed (non-fatal) - system archive still ships"
     elif [ -f "${SCRIPT_DIR}/package-lfs-outputs.sh" ]; then
-        bash "${SCRIPT_DIR}/package-lfs-outputs.sh"
+        bash "${SCRIPT_DIR}/package-lfs-outputs.sh" || echo "Warning: packaging failed (non-fatal) - system archive still ships"
     else
         echo "⚠️ Warning: package-lfs-outputs.sh not found, skipping packaging"
     fi
