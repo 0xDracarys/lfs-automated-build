@@ -1,5 +1,5 @@
 /**
- * github-dispatch.ts — trigger the self-hosted LFS build workflow.
+ * github-dispatch.ts — trigger the GitHub-hosted LFS build workflow.
  *
  * Used only when BUILD_BACKEND=github (see app/api/cloud-build/route.ts).
  * Default backend is still Cloud Run, so nothing changes until Vercel
@@ -15,17 +15,21 @@
  * workflow run is found later by matching the build_id input in the
  * Actions UI / API. The Firestore doc therefore records backend=github
  * and status=RUNNING, and the workflow itself is responsible for
- * updating that doc to COMPLETED/FAILED (see lfs-build-selfhosted.yml).
+ * updating that doc to COMPLETED/FAILED (see lfs-build-github.yml;
+ * needs repo secret FIREBASE_SERVICE_ACCOUNT_KEY for that step).
+ * Proven path: run #6 (49028470837) built the full system on
+ * ubuntu-latest in 1h02m and published Release build-github-auto-6;
+ * the system tarball was verified booting in WSL on 2026-12-13.
  */
 
 import type { LfsFeatureFlags } from "./job-launch";
 
 const REPO = "0xDracarys/lfs-automated-build";
-const WORKFLOW = "lfs-build-selfhosted.yml";
+const WORKFLOW = "lfs-build-github.yml";
 
 export async function launchGithubLfsJob(
   f: LfsFeatureFlags,
-  mode: "smoke" | "full" = "smoke"
+  mode: "smoke" | "full" = "full"
 ): Promise<{ launched: boolean; reason?: string }> {
   const token = process.env.GITHUB_ACTIONS_TOKEN;
   if (!token) {
