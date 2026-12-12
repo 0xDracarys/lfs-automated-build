@@ -58,14 +58,15 @@ export async function POST(request: NextRequest) {
 
     // Launch only if the caller explicitly asked for a real cloud build
     // (wizard "do it for me" path). Plain config saves skip this.
-    // Backend switch: BUILD_BACKEND=github uses the self-hosted runner
-    // via workflow_dispatch; anything else (default) keeps Cloud Run.
+    // Backend switch: BUILD_BACKEND=github uses the GitHub-hosted
+    // runner via workflow_dispatch (lfs-build-github.yml, mode=full);
+    // anything else (default) keeps Cloud Run.
     // Cloud Run is NOT deleted — set the env back to flip back.
     const backend = process.env.BUILD_BACKEND || "cloudrun";
     let launch: { launched: boolean; execution?: string; reason?: string } | null = null;
     if (body.launch !== false) {
       if (backend === "github") {
-        launch = await launchGithubLfsJob(flags, "smoke");
+        launch = await launchGithubLfsJob(flags, "full");
         if (launch.launched) {
           await adminDb.collection("builds").doc(docRef.id).update({
             buildId: jobId,
