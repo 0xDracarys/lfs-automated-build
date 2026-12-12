@@ -245,7 +245,7 @@ if [ "$has_dvwa" = true ]; then
                     --enable-pdo --with-pdo-mysql=mysqlnd \
                     --without-pcre-jit --without-libxml --without-pear \
                     >> "$BUILDLOG" 2>&1 \
-                    && run make -j8 \
+                    && run make -j4 \
                     && run make DESTDIR="$LFS" INSTALL_ROOT="$LFS" install \
                     || warn "php build/install failed"
                 # NOTE: PHP's build system ignores DESTDIR — it stages through
@@ -292,7 +292,7 @@ if [ "$has_dvwa" = true ]; then
             [ -d "$SRC/lighttpd-1.4.74" ] || run tar -xf "$SRC/lighttpd-1.4.74.tar.gz" -C "$SRC"
             cd "$SRC/lighttpd-1.4.74"
             ./configure --host="$LFS_TGT" --prefix=/usr --without-zlib --without-pcre2 --without-bzip2 >> "$BUILDLOG" 2>&1 \
-                && run make -j12 && run make DESTDIR="$LFS" install \
+                && run make -j4 && run make DESTDIR="$LFS" install \
                 || warn "lighttpd build/install failed"
         fi
         [ -x "$LFS/usr/sbin/lighttpd" ] && log "✅ lighttpd" || warn "lighttpd missing"
