@@ -4,11 +4,12 @@ import { adminStorage } from '@/lib/firebase-admin';
 /**
  * GET /api/downloads/latest
  *
- * Lists the newest complete build in the builds bucket and returns 7-day
- * signed URLs for every artifact (ISO, vuln-labs tarball, system tarball,
- * toolchain). Reads the bucket directly — no Firestore dependency — so the
- * platform's canonical artifacts are always visible, even for pipeline
- * launches that were not made through the web form.
+ * Primary source (since 2026-12-13): the newest GitHub Release of
+ * 0xDracarys/lfs-automated-build (public repo, no token needed) — the
+ * GitHub-hosted workflow publishes ISO / system / vuln-labs / toolchain
+ * there (proven: build-github-auto-6, run #6, 1h02m, WSL-verified).
+ * Fallback: the legacy GCS builds bucket with 7-day signed URLs, so the
+ * page still works if GitHub is unreachable or has no Release yet.
  */
 
 export const dynamic = 'force-dynamic';
@@ -20,7 +21,7 @@ const SIGN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 const MATCHERS: Array<{ rx: RegExp; key: string; label: string; hint: string }> = [
   { rx: /\/lfs-bootable-.*\.iso$/, key: 'iso', label: 'Bootable ISO', hint: 'boot in VirtualBox / QEMU / hardware' },
-  { rx: /\/vuln-labs-.*\.tar\.gz$/, key: 'labs', label: 'Vuln Labs tarball', hint: 'system + Juice Shop / DVWA / WebGoat' },
+  { rx: /\/(vuln-labs|lfs-vuln-labs)-.*\.tar\.gz$/, key: 'labs', label: 'Vuln Labs tarball', hint: 'system + Juice Shop / DVWA / WebGoat' },
   { rx: /\/lfs-system-.*\.tar\.gz$/, key: 'system', label: 'LFS System tarball', hint: 'base system + minimum tools' },
   { rx: /\/lfs-toolchain-.*\.tar\.gz$/, key: 'toolchain', label: 'Toolchain tarball', hint: 'cross-compiler set' },
 ];
@@ -34,7 +35,57 @@ interface Art {
   url: string;
 }
 
+
+const GH_REPO = process.env.LFS_GITHUB_REPO || '0xDracarys/lfs-automated-build';
+
+async function latestGithubRelease(): Promise<NextResponse | null> {
+  try {
+    const res = await fetch(
+      `https://api.github.com/repos/${GH_REPO}/releases?per_page=10`,
+      { headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store' }
+    );
+    if (!res.ok) return null;
+    const releases = (await res.json()) as Array<{
+      tag_name: string;
+      published_at: string;
+      html_url: string;
+      assets: Array<{ name: string; size: number; browser_download_url: string }>;
+    }>;
+    // Headline build = newest Release carrying a bootable ISO.
+    const pick =
+      releases.find(r => r.assets?.some(a => /lfs-bootable-.*\.iso$/.test(a.name))) ||
+      releases[0];
+    if (!pick || !pick.assets?.length) return null;
+    const arts: Art[] = [];
+    for (const a of pick.assets) {
+      const m = MATCHERS.find(m => m.rx.test('/' + a.name));
+      if (!m) continue;
+      arts.push({
+        key: m.key,
+        label: m.label,
+        hint: m.hint,
+        name: a.name,
+        sizeMB: Math.round(a.size / 1048576),
+        url: a.browser_download_url,
+      });
+    }
+    if (!arts.length) return null;
+    return NextResponse.json({
+      buildId: pick.tag_name.replace(/^build-/, ''),
+      updated: pick.published_at,
+      complete: arts.some(a => a.key === 'iso'),
+      source: 'github-release',
+      releaseUrl: pick.html_url,
+      artifacts: arts,
+    });
+  } catch {
+    return null;
+  }
+}
+
 export async function GET() {
+  const gh = await latestGithubRelease();
+  if (gh) return gh;
   try {
     const bucket = adminStorage.bucket(BUCKET);
     const [files] = await bucket.getFiles({ prefix: 'builds/' });
