@@ -351,12 +351,15 @@ jobs:
           # Host gcc is 15 (C23 default): () in old declarations means
           # (void), which breaks bash-5.2.15 mkbuiltins (host-built) and
           # risks other Ch.6 host tools. Force pre-C23 semantics for
-          # target and build-machine compiles. Neither lfs-build.sh nor
-          # build-minimal-bootable.sh overrides these variables.
+          # C compiles only. Do NOT set CXXFLAGS: run 48977301983
+          # (12 Dec) died in Ch.5 GCC Pass 1, libcody configure
+          # "error: C++11 is required", because CXXFLAGS=-std=gnu++17
+          # leaked into the target sub-configure before a target C++
+          # compiler exists. Bash/mkbuiltins is C, so C flags suffice.
+          # Neither lfs-build.sh nor build-minimal-bootable.sh
+          # overrides these variables.
           CFLAGS: "-std=gnu17 -O2"
-          CXXFLAGS: "-std=gnu++17 -O2"
           CFLAGS_FOR_BUILD: "-std=gnu17 -O2"
-          CXXFLAGS_FOR_BUILD: "-std=gnu++17 -O2"
         run: |
           mkdir -p logs output
           echo "Running lfs-build.sh (full clean build; this takes a long time — hosted jobs have a 6h cap)."
