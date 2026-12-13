@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import admin, { adminDb } from "@/lib/firebase-admin";
 import { launchLfsJob, flagsFromRequest } from "@/lib/job-launch";
 import { launchGithubLfsJob } from "@/lib/github-dispatch";
+import { rateLimit } from "@/lib/rate-limit";
 
 /**
  * POST /api/cloud-build
@@ -27,6 +28,16 @@ export async function POST(request: NextRequest) {
       decodedToken = await admin.auth().verifyIdToken(authHeader.split('Bearer ')[1]);
     } catch (e) {
       return NextResponse.json({ error: "Unauthorized - Invalid token" }, { status: 401 });
+    }
+
+    // SECURITY (F2): per-user throttle, same shape as /api/lfs/trigger
+    // (3/hour). Each launch burns ~1h of GitHub Actions; without this a
+    // single account could queue builds unbounded.
+    if (!rateLimit(`cloud-build:${decodedToken.uid}`, 3, 60 * 60 * 1000)) {
+      return NextResponse.json(
+        { error: "Build limit reached (3/hour). Try later." },
+        { status: 429 }
+      );
     }
 
     const flags = flagsFromRequest(
@@ -72,6 +83,9 @@ export async function POST(request: NextRequest) {
             buildId: jobId,
             backend: "github",
             status: "RUNNING",
+            // Status API matches the Actions run by run-name (build_id);
+            // dispatchedAt is the fallback window anchor.
+            dispatchedAt: admin.firestore.FieldValue.serverTimestamp(),
           });
         } else if (launch.reason) {
           await adminDb.collection("builds").doc(docRef.id).update({
