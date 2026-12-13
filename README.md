@@ -20,9 +20,9 @@
 
 ### **Build Your Own Linux System — From Zero to Bootable**
 
-*Interactive learning platform · Cloud build pipeline · Practice lab targets · Multiple download formats*
+*Interactive learning platform · GitHub Actions build pipeline · Practice lab targets · Multiple download formats*
 
-**[🌐 Live Site](https://lfs-learning-platform.vercel.app)** · **[📖 Docs](https://lfs-learning-platform.vercel.app/docs)** · **[⬇️ Downloads](https://lfs-learning-platform.vercel.app/downloads)** · **[🏗️ Cloud Build](https://lfs-learning-platform.vercel.app/build)** · **[🎯 Vuln Hub](https://lfs-learning-platform.vercel.app/vuln-hub)** · **[🧭 Architecture](https://lfs-learning-platform.vercel.app/architecture)**
+**[🌐 Live Site](https://lfs-learning-platform.vercel.app)** · **[📖 Docs](https://lfs-learning-platform.vercel.app/docs)** · **[⬇️ Downloads](https://lfs-learning-platform.vercel.app/downloads)** · **[🏗️ Build](https://lfs-learning-platform.vercel.app/build)** · **[🎯 Vuln Hub](https://lfs-learning-platform.vercel.app/vuln-hub)** · **[🧭 Architecture](https://lfs-learning-platform.vercel.app/architecture)**
 
 </div>
 
@@ -33,13 +33,31 @@
 **Linux From Scratch Builder** is a full-stack platform that teaches you how to compile a custom Linux operating system from source code — exactly as described in the LFS Book 12.0. It combines:
 
 - 🎓 A **structured learning platform** with interactive lessons and progress tracking
-- ☁️ An **automated Google Cloud Run pipeline** that compiles the full LFS system in staged jobs (measured 42–48 minutes on the last runs; you don't have to wait hours locally)
+- ⚙️ An **automated GitHub Actions pipeline** that compiles the full LFS system on a GitHub-hosted runner (measured ~55 minutes to 1h 14m depending on options; you don't have to compile locally)
 - 📦 **Ready-to-use artifacts**: WSL tarball, bootable ISO, full toolchain, practice-labs image, and Windows installer
 - 🎯 **Practice lab targets** — OWASP Juice Shop, DVWA and WebGoat/WebWolf, pre-installed in the labs image with written walkthroughs
-- ✅ **Demo-verified system** — the WSL image passes 20/20 automated health checks (2026-11-05): toolchain, every target from guest and Windows browsers, real DVWA login flow
+- ✅ **Verified end to end (2026-12-13)** — a build submitted on the website compiled on GitHub Actions, published to a GitHub Release, downloaded, imported into WSL, and all three lab targets answered HTTP 200
 - 🔐 **Firebase authentication** with per-user progress saved to Firestore
 
 > Built by [Shubham Bhasker](https://github.com/0xDracarys) as a capstone systems project — blending OS-level engineering with modern full-stack development.
+
+### ✅ Proven build chain (verified 2026-12-13)
+
+```
+Submit on the website → GitHub Actions compiles the system
+  → artifacts published to a GitHub Release → download
+  → import into WSL → run the labs
+```
+
+| Run | What it proved | Measured time |
+|---|---|---|
+| #6 | Clean full build, no labs | **1h 02m 18s** total |
+| #7 | VulnBox build (Juice Shop + DVWA + WebGoat) | **~55 minutes** total |
+| #9 | **Submitted from the live website**, labs included | **Full build step 1h 13m 39s**; Release published 04:49 EET |
+
+Run #9 (`build_id=web-uPlmd2pb6oCssNhgE7N6`) was downloaded from the Release, imported into WSL, and verified running: Juice Shop, WebGoat and DVWA all answered HTTP 200 (DVWA login page renders — the earlier missing-PHP issue is fixed).
+
+Full record: [FINAL-STATUS-2026-12-13.md](FINAL-STATUS-2026-12-13.md) · [docs/lfs-github-build-2026-12-13.md](docs/lfs-github-build-2026-12-13.md)
 
 ---
 
@@ -89,7 +107,7 @@ vulnbox-tunnel 3000   # expose one through a throwaway public HTTPS URL (cloudfl
 
 All targets answer identically from inside the guest and from Windows browsers at the same `127.0.0.1` URLs (verified 2026-11-05; WebGoat/WebWolf need `-Djava.net.preferIPv4Stack=true`, otherwise Java binds IPv6-mapped localhost which the WSL relay ignores).
 
-Demo helpers (inside the guest): `demo-up` cold-starts sshd plus all targets, `demo-status` shows ports and processes, `howto` prints the one-screen guide. From Windows, `.\Check-DemoHealth.ps1 -Guest <name>` runs the 20 automated checks against any import — fresh imports score 20/20.
+Demo helpers (inside the guest): `demo-up` cold-starts sshd plus all targets, `demo-status` shows ports and processes, `howto` prints the one-screen guide. From Windows, `.\Check-DemoHealth.ps1 -Guest <name>` runs automated health checks against an import.
 
 ### Walkthroughs
 
@@ -132,11 +150,11 @@ Lighthouse accessibility is **100** on `/`, `/build`, `/architecture`, `/vuln-hu
 /                        →  Hero (interactive block wall + floating CTAs)
 /learn                   →  Protected module list with progress cards
 /learn/[id]/[lesson]     →  Lesson viewer with HTML/Markdown renderer
-/build                   →  Cloud build form + live status polling
+/build                   →  Build form + live status (real GitHub Actions steps)
 /build/[buildId]         →  Per-build status page
 /downloads               →  Artifact selector + detail panel
 /architecture            →  Defence-ready system diagram, source→service call map,
-                            package sync, and the staged-job explanation
+                            package sync, and the build-pipeline explanation
 /vuln-hub                →  The three practice targets + credentials + commands
 /vuln-hub/walkthroughs    →  Index of 19 lab exercises
 /vuln-hub/walkthroughs/[slug] → Juice Shop / DVWA / WebGoat walkthrough
@@ -166,7 +184,7 @@ components/
 │   ├── hero-odyssey.tsx        # Alternative hero component
 │   └── vapour-text-effect.tsx  # Animated vapor/glitch text effect
 │
-├── cloud-build/CloudBuildForm.tsx  # Target chips, 45–75 min estimate
+├── cloud-build/CloudBuildForm.tsx  # Target chips, build form
 ├── downloads/LatestPlatformBuilds.tsx  # Live artifacts, honest pending states
 │
 ├── auth/
@@ -210,44 +228,43 @@ components/
 ┌─────────────────────────────────────────────────────────────────────┐
 │                      NEXT.JS API ROUTES                             │
 │                                                                     │
-│  /api/lfs/trigger     →  Triggers Google Cloud Run Job              │
+│  /api/lfs/trigger     →  Dispatches GitHub Actions workflow         │
 │  /api/lfs/status      →  Polls build progress from Firestore        │
-│  /api/lfs/cancel      →  Cancels running Cloud Run Job              │
-│  /api/downloads/latest→  Newest manifest in Cloud Storage           │
+│  /api/lfs/cancel      →  Cancels the running workflow run           │
+│  /api/downloads/latest→  Newest GitHub Release artifacts            │
 │  /api/architecture/packages → cloud manifest vs local build config  │
 │  /api/ai/chat         →  Vertex AI Gemini chat endpoint             │
 │  /api/docs/[slug]     →  Serves Markdown docs from /public/docs/    │
 │  /api/build           →  Firebase Admin build record management     │
-│  /api/cloud-build     →  Cloud Build webhook handler                │
+│  /api/cloud-build     →  Build status / webhook handler             │
 └─────────────────────────────────────────────────────────────────────┘
            │
            ▼
 ┌─────────────────────────────────────────────────────────────────────┐
-│                    GOOGLE CLOUD INFRASTRUCTURE                      │
+│                         GITHUB ACTIONS                              │
 │                                                                     │
 │  ┌────────────────────┐      ┌──────────────────────────────────┐  │
-│  │  Cloud Run Jobs    │      │  Cloud Storage                   │  │
-│  │  (8 vCPU, 32 GB)   │─────▶│  gs://alfs-bd1e0-builds/         │  │
-│  │  staged, <60 min   │      │  ├── lfs-system.tar.gz  (~1.1 GB)│  │
-│  │  per job           │      │  ├── ..._lfs-bootable.iso (688MB)│  │
-│  │                    │      │  └── vuln-labs-*.tar.gz (~1.9 GB)│  │
+│  │  GitHub-hosted     │      │  GitHub Releases                 │  │
+│  │  runner            │─────▶│  ├── lfs-system-*.tar.gz (~1.0 GB)│  │
+│  │  lfs-build-github  │      │  ├── lfs-bootable-*.iso  (601 MB) │  │
+│  │  .yml workflow     │      │  └── vuln-labs-*.tar.gz (~1.8 GB) │  │
 │  └────────────────────┘      └──────────────────────────────────┘  │
 └─────────────────────────────────────────────────────────────────────┘
 ```
 
-### Staged Jobs — why the build is split
+### Build backend — GitHub Actions
 
-Cloud Run caps a single job at **60 minutes**. A full LFS build plus the practice-lab layer exceeds that, so the pipeline runs as **staged jobs**: each stage resumes from the previous stage's artifact in Cloud Storage instead of rebuilding from scratch. That is what makes the 42–48 minute runs possible without ever hitting the ceiling.
+Builds run on a **GitHub-hosted runner** via `.github/workflows/lfs-build-github.yml`. The website dispatches the workflow, build status is written to **Firestore**, and the per-build page shows the **real GitHub Actions steps and log link** — no simulated progress. Finished artifacts are published to a **GitHub Release** (`build-<build_id>`), which is what the download buttons serve.
 
-`/architecture` explains this on the page itself, with a single-pass diagram (4 hops), a Pause/Play/Replay control, and a hidden diagram under `prefers-reduced-motion`.
+An earlier Google Cloud Run backend was retired after a live build failed with `CONTAINER_PERMISSION_DENIED`; it is no longer used.
 
 ### Source → Service Call Map
 
-`/architecture` also carries a static map of every outbound call this app actually makes — Auth, Firestore, Cloud Run Jobs, Cloud Storage, Cloud Logging, Functions — with each row pointing at a real call site in this repository. No invented entries.
+`/architecture` also carries a static map of every outbound call this app actually makes — Auth, Firestore, GitHub Actions, GitHub Releases, Functions — with each row pointing at a real call site in this repository. No invented entries.
 
 ### Package Sync
 
-The architecture page compares the **cloud** side (newest `manifest.json` in Cloud Storage) against the **local** side (generated `lib/local-build-config.json`) and shows the differences. Both columns are real data fetched at request time, not placeholders.
+The architecture page compares the **build** side (newest Release manifest) against the **local** side (generated `lib/local-build-config.json`) and shows the differences. Both columns are real data fetched at request time, not placeholders.
 
 ### Frontend Stack
 
@@ -267,15 +284,15 @@ The architecture page compares the **cloud** side (newest `manifest.json` in Clo
 
 | Layer | Technology | Purpose |
 |---|---|---|
-| Cloud Compute | Google Cloud Run Jobs | LFS compilation environment (staged) |
-| Container | Docker (Dockerfile) | Reproducible build environment |
+| Build Compute | GitHub Actions (GitHub-hosted runner) | LFS compilation environment |
+| Workflow | `.github/workflows/lfs-build-github.yml` | Build, package, publish Release |
 | Build Script | Bash (`lfs-build.sh`) | Chapter 5–8 automation |
 | Labs Layer | Bash (`lfs-vulnbox.sh`) | Installs Juice Shop, DVWA, WebGoat, MariaDB |
-| Storage | Google Cloud Storage | Artifact hosting |
+| Storage | GitHub Releases | Artifact hosting (`build-<build_id>` tags) |
 | Admin SDK | Firebase Admin | Server-side Firestore writes |
 | Deployment | Vercel | Frontend hosting (global CDN) |
 
-### Data Flow — Cloud Build
+### Data Flow — Website Build
 
 ```
 User clicks "Start Build"
@@ -285,22 +302,22 @@ POST /api/lfs/trigger
         │
         ├── Creates build record in Firestore  { status: "queued" }
         │
-        ├── Calls Cloud Run Jobs API
-        │        ↓ (runs lfs-build.sh in container)
+        ├── Dispatches GitHub Actions workflow
+        │        ↓ (runs the LFS build scripts on the runner)
         │        ├── Phase 1: Download LFS sources
         │        ├── Phase 2: Build cross-toolchain (Binutils, GCC Pass 1)
         │        ├── Phase 3: Build Glibc + Libstdc++
         │        ├── Phase 4: Build minimal system (17 packages)
         │        ├── Phase 5: Package → tar.gz + ISO
-        │        └── Upload artifacts to Cloud Storage
+        │        └── Publish artifacts to a GitHub Release
         │
 GET /api/lfs/status  ← (frontend polls every 5s)
         │
         ▼
-Firestore { status: "building" | "complete" | "failed", progress: 0–100 }
+Firestore { status: "building" | "complete" | "failed" } + real Actions steps
         │
         ▼
-Download links appear when status === "complete"
+Download links (GitHub Release assets) appear when status === "complete"
 ```
 
 ### LFS Build Phases
@@ -371,7 +388,7 @@ lfs-automated/
 │   │   ├── learn/                  # Learning module pages
 │   │   │   ├── page.tsx            # Module list
 │   │   │   └── [moduleId]/[lessonId]/page.tsx
-│   │   ├── build/                  # Cloud build UI (+ [buildId])
+│   │   ├── build/                  # Build UI (+ [buildId])
 │   │   ├── downloads/              # Download selection UI
 │   │   ├── docs/[...slug]/         # Dynamic Markdown docs
 │   │   ├── commands/               # LFS command reference
@@ -381,7 +398,7 @@ lfs-automated/
 │   │   ├── legal/  privacy/  terms/  cookies/
 │   │   ├── research/  terminal/  contact/  setup/  install/
 │   │   └── api/                    # Next.js API routes
-│   │       ├── lfs/trigger|status|cancel/
+│   │       ├── lfs/trigger|status|cancel/  # dispatch + status API
 │   │       ├── downloads/latest/
 │   │       ├── architecture/packages/
 │   │       ├── ai/chat/
@@ -418,7 +435,7 @@ lfs-automated/
 │   ├── package.json
 │   └── .vercel/project.json        # Vercel project link
 │
-├── Dockerfile                      # Cloud Run container
+├── Dockerfile                      # Legacy container definition
 ├── deploy-vercel.ps1               # CLI deploy (clean copy, no .git)
 ├── docker-entrypoint.sh            # Container entrypoint
 ├── lfs-build.sh                    # Main LFS automation script
@@ -427,7 +444,7 @@ lfs-automated/
 ├── lfs-bootable-iso.sh             # initramfs + ISO assembly
 ├── lfs-chapter5-real.sh            # Chapter 5: cross-toolchain
 ├── build-minimal-bootable.sh       # Minimal 17-package system
-├── cloudbuild.yaml                 # Google Cloud Build config
+├── cloudbuild.yaml                 # Legacy Google Cloud Build config (unused)
 ├── Check-DemoHealth.ps1            # 20 automated demo health checks (Windows side)
 ├── harden-committee-box.sh         # Post-import guest config (run `config`)
 ├── fix-guest-bash.sh               # Rebuild guest bash with readline, keep triplet
@@ -506,17 +523,45 @@ Verify against the **alias** (`https://lfs-learning-platform.vercel.app`), not t
 
 ## 📦 Download Artifacts
 
+Every finished build publishes its artifacts to a **GitHub Release** tagged `build-<build_id>`; the website's download buttons serve those Release assets. Sizes below are from the verified website-submitted build of 2026-12-13 (run #9):
+
 | Artifact | Size | Format | Use Case |
 |---|---|---|---|
-| **Practice Labs (WSL)** | ~1.9 GB | `.tar.gz` | Import into WSL2 — LFS 12.0 + Juice Shop, DVWA, WebGoat |
-| **Base System (WSL)** | ~1.1 GB | `.tar.gz` | Import into WSL2 — LFS 12.0 + git/curl/ssh/ping |
-| **Bootable ISO** | 688 MB | `.iso` | Boot in QEMU, VirtualBox, VMware, or bare metal |
-| **Full Toolchain** | ~1.1 GB | `.tar.gz` | Continue building more packages |
-| **Windows Installer** | ~184 KB | `.exe` | One-click WSL2 setup with desktop shortcuts |
+| **Bootable ISO** | 601 MB | `.iso` | Boot in a VM or from USB (structure-verified; see Known Limitations) |
+| **Base System (WSL)** | 1.03 GB | `.tar.gz` | Import into WSL2 — the LFS system |
+| **Practice Labs** | 1.84 GB | `.tar.gz` | Juice Shop, DVWA, WebGoat layer for the WSL system |
+| **Full Toolchain** | 1.86 GB + 9.31 MB | `.tar.gz` (split parts) | Continue building more packages |
+| **Windows Installer** | ~2.5 KB | `.ps1` | `install-lfs-windows.ps1` — pulls the Release and imports into WSL |
 
-All artifacts are hosted on **Google Cloud Storage** and **Firebase Storage**; `/downloads` always lists the newest manifest.
+### Run it in WSL (Windows)
 
-The current verified demo image is `lfs-system-goal-20261104-build1-r2.tar.gz` (measured 5,522,176,000 bytes, 2026-11-05): a re-export of the stabilized guest — readline-linked bash keeping the `lfs` triplet, git with https, PHP with mysqli/pdo, seeded DVWA database, sshd host keys. Import it, run the post-import config, `demo-up`, and `Check-DemoHealth.ps1` scores 20/20 (verified on fresh imports). The older table sizes above predate this build.
+```powershell
+# 1. Download lfs-system-<build_id>.tar.gz and vuln-labs-<build_id>.tar.gz
+#    from the Release (or run install-lfs-windows.ps1).
+# 2. Import the system as a WSL distro:
+wsl --import LFS-Website C:\WSL\LFS-Website .\lfs-system-<build_id>.tar.gz
+# 3. Enter it and unpack the labs layer if your build included targets:
+wsl -d LFS-Website
+#    (inside) tar -xzf /path/to/vuln-labs-<build_id>.tar.gz -C /
+# 4. Start the labs:
+vulnbox-start
+```
+
+Then open, from Windows or inside the distro:
+
+- **OWASP Juice Shop** — http://localhost:3000
+- **WebGoat** — http://localhost:8080/WebGoat (WebWolf on :9090)
+- **DVWA** — http://localhost/ (login page; PHP runtime included and verified 2026-12-13)
+
+---
+
+## 🛡️ Build Security
+
+- **Target allowlist** — build targets are validated against a strict allowlist before dispatch; user input is never interpolated into shell commands.
+- **Rate limiting** — build submission is limited to **3 builds/hour per user**.
+- **Scoped token** — the site dispatches workflows with a fine-grained GitHub token scoped to this repository only (Actions read/write, Contents read-only), held in Vercel environment variables, never in the repo.
+- **No secrets in the repo** — the repository, live site bundles and Release files were scanned (2026-12-13); no leaked credentials. The only key-like value is Firebase's public web config, which is designed to be public.
+- Old self-hosted workflows and temporary build triggers were removed so the dispatch token cannot run code on a personal machine.
 
 ---
 
@@ -566,34 +611,24 @@ The Content-Security-Policy in `next.config.js` is an explicit allow-list, inclu
 | Binutils | 2.41 |
 | Bash | 5.2 |
 | Coreutils | 9.3 |
-| Build Host | Google Cloud Run (8 vCPU · 32 GB RAM) |
-| Build Time | 42–48 minutes (measured, staged jobs) |
+| Build Host | GitHub Actions (GitHub-hosted runner) |
+| Build Time | ~55m–1h 14m measured (run #6 1h 02m 18s · run #7 ~55m · run #9 Full build 1h 13m 39s) |
 
-Verified by booting the ISO in QEMU: kernel `6.4.12`, GCC `13.2.0`, 210 packages in `/usr/bin`, root shell.
+The ISO is structure-verified (El Torito boot image, kernel `6.4.12` bzImage, initramfs `/init`); it has not yet been boot-tested in an emulator.
 
-The WSL demo image is verified separately and continuously: 20/20 automated checks on 2026-11-05 (login banner, root shell, LFS triplets, compile/link/run, 8 tools + `C.UTF-8`, all 5 targets in-guest and from Windows, git-https, real DVWA login, WSL2 kernel) — on both the live guest and a fresh import.
+The current WSL build is verified by use: run #9 was imported into WSL on 2026-12-13 and Juice Shop (:3000), WebGoat (:8080) and DVWA (login page renders) all answered HTTP 200.
 
 ---
 
 ## ⚠️ Known Limitations
 
-Honest status, measured 2026-11-05. Every issue from the old table is now
-**resolved and verified in the running demo image** (not just fixed in scripts):
+Honest status as of the verified build of 2026-12-13:
 
-| Issue | Resolution |
-|---|---|
-| No `/proc`, `/sys`, `/dev` on boot | Fixed; banner's live memory line proves `/proc` + `free` work |
-| Banner printed a literal `\033[0m` | Rewritten with `printf`; verified on every entry path |
-| DVWA returned no page | Fully working: PHP rebuilt with mysqli/pdo, `dvwa` DB user auto-created, database pre-seeded — setup → login → SQLi/XSS all exercised |
-| `mount`, `ps`, `ss` missing | Present and verified (`demo-status` uses `ss`; health check covers all 8 tools) |
-| WebGoat/WebWolf unreachable from Windows | Java forced to IPv4 (`preferIPv4Stack`); all targets answer from Windows browsers |
-| `git clone https://…` failed | Git rebuilt with curl support; verified by cloning + building toybox |
-| Bash had no line editing | Rebuilt against readline, `lfs` triplet kept; verified over a PTY |
-
-What remains genuinely open:
-
-- The ISO has never been live-booted on this machine (no hypervisor); it is media-verified only. Bare-metal boot is future work.
-- Single root user, no passwords (WSL logs in as root directly) — by design for the demo.
+- **ISO not boot-tested** — the ISO is structure-verified only (El Torito, kernel 6.4.12, initramfs). A real VM/bare-metal boot test is still future work.
+- **Labs ship in the WSL tarball, not the ISO** — the ISO contains the clean system; Juice Shop/DVWA/WebGoat come in the separate `vuln-labs` tarball for WSL. By design.
+- **No Windows drive mounting inside the distro** — `/mnt/c` (drvfs) is not available in the imported LFS system.
+- **Builds take about an hour** — measured 55m–1h 14m on GitHub-hosted runners depending on options; there is no instant build.
+- Single root user, no passwords (WSL logs in as root directly) — by design for the lab system.
 - No package manager — no LFS system has one; software is compiled from source.
 - DVWA opens at security level *impossible* (upstream default); switch to *low* for the classic demos.
 
