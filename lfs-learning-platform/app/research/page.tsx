@@ -32,7 +32,7 @@ export default function ResearchPage() {
               AUTOMATING LINUX FROM <span className="text-primary">SCRATCH</span>
             </h1>
             <p className="text-lg sm:text-xl text-gray-300 max-w-3xl mx-auto mb-8 font-light">
-              Cloud-Native Infrastructure for Reproducible Linux Education & Automated Build Pipeline
+              Automated Build Pipeline for Reproducible Linux Education
             </p>
             <div className="flex flex-wrap justify-center gap-6 text-sm text-gray-300">
               <div className="flex items-center gap-2 bg-black/40 px-4 py-2 rounded-full border border-white/10 backdrop-blur-md">
@@ -45,7 +45,7 @@ export default function ResearchPage() {
               </div>
               <div className="flex items-center gap-2 bg-black/40 px-4 py-2 rounded-full border border-white/10 backdrop-blur-md">
                 <CheckCircle className="w-4 h-4 text-primary" />
-                <span>94% Build Success Rate</span>
+                <span>Full build measured: 1h 02m on GitHub Actions</span>
               </div>
             </div>
           </motion.div>
@@ -58,10 +58,10 @@ export default function ResearchPage() {
             className="grid sm:grid-cols-2 md:grid-cols-4 gap-6 mb-12"
           >
             {[
-              { label: 'Registered Users', value: '150+', icon: <Users className="w-6 h-6 text-primary" /> },
-              { label: 'Successful Builds', value: '200+', icon: <CheckCircle className="w-6 h-6 text-primary" /> },
-              { label: 'Build Artifacts', value: '1.5 GB', icon: <Package className="w-6 h-6 text-primary" /> },
-              { label: 'Cost per Build', value: '$0.47', icon: <DollarSign className="w-6 h-6 text-primary" /> },
+              { label: 'Measured Full Build', value: '1h 02m', icon: <Users className="w-6 h-6 text-primary" /> },
+              { label: 'Security Labs (VulnBox)', value: '3 targets', icon: <CheckCircle className="w-6 h-6 text-primary" /> },
+              { label: 'Bootable ISO', value: '601 MiB', icon: <Package className="w-6 h-6 text-primary" /> },
+              { label: 'Cost per Build', value: '$0', icon: <DollarSign className="w-6 h-6 text-primary" /> },
             ].map((metric, idx) => (
               <motion.div
                 key={idx}
@@ -131,10 +131,10 @@ export default function ResearchPage() {
                   Cloud Infrastructure
                 </h3>
                 <ul className="space-y-1.5 text-xs text-gray-400">
-                  <li>• Firebase Functions orchestration</li>
-                  <li>• Cloud Run Jobs containerized builds</li>
-                  <li>• Firestore real-time progress tracking</li>
-                  <li>• GCS artifact storage (90-day retention)</li>
+                  <li>• GitHub Actions hosted runners</li>
+                  <li>• Full LFS build from source, measured 1h 02m</li>
+                  <li>• Live run status from the Actions API</li>
+                  <li>• Artifacts published to GitHub Releases</li>
                 </ul>
               </div>
               <div className="bg-black/50 border border-white/5 rounded-lg p-4">
@@ -164,43 +164,43 @@ export default function ResearchPage() {
                 id: 1,
                 title: 'Automate LFS Toolchain',
                 status: '✅ Fully Achieved',
-                description: 'Automated all 18 core packages from Chapter 5 with zero manual intervention',
-                metrics: '94% success rate, 188/200 builds completed',
+                description: 'Automated all 17 core packages from Chapter 5 with zero manual intervention',
+                metrics: 'Base system + ISO + toolchain published to GitHub Releases',
               },
               {
                 id: 2,
                 title: 'Interactive Learning Platform',
                 status: '✅ Fully Achieved',
                 description: '15 comprehensive lessons with real-time build tracking and 3D visualizations',
-                metrics: '87% test coverage, deployed at sams-lfs.netlify.app',
+                metrics: 'Deployed at lfs-learning-platform.vercel.app',
               },
               {
                 id: 3,
                 title: 'Firebase Integration',
                 status: '✅ Fully Achieved',
-                description: 'Auth, Firestore, Cloud Functions, and Storage with 150+ users',
-                metrics: '<500ms p95 latency, 99.8% function success rate',
+                description: 'Auth and Firestore for accounts and build records',
+                metrics: 'Build status read live from GitHub Actions',
               },
               {
                 id: 4,
-                title: 'Cloud Build Execution',
+                title: 'Hosted Build Execution',
                 status: '✅ Fully Achieved',
-                description: 'Docker containers on Cloud Run with Pub/Sub messaging',
-                metrics: '$0.47/build, <2% infrastructure failure rate',
+                description: 'Full builds on GitHub-hosted runners, dispatched from this site',
+                metrics: '$0/build on public-repo hosted runners',
               },
               {
                 id: 5,
                 title: 'Comprehensive Documentation',
                 status: '✅ Fully Achieved',
-                description: 'README, API docs, 15 test suites, and 17,000+ word thesis',
-                metrics: '45 tests, 87% code coverage, validated by 3 testers',
+                description: 'README, API docs, and the bachelor thesis',
+                metrics: 'Thesis submitted November 2026',
               },
               {
                 id: 6,
                 title: 'Native Windows Installer',
                 status: '🆕 Bonus Feature',
                 description: 'Professional installer with 5-step wizard and WSL2 automation',
-                metrics: '7 prerequisite checks, 193 KB download size',
+                metrics: 'Imports the built system into WSL2',
               },
             ].map((objective, idx) => (
               <motion.div
@@ -242,18 +242,18 @@ export default function ResearchPage() {
                 title: '1. Democratizing LFS Access',
                 icon: <Globe className="w-8 h-8 text-primary" />,
                 description: 'Removed 6-8 hour barrier, making LFS accessible to students in time-constrained academic settings, professionals in bandwidth-limited regions, and learners without local Linux machines.',
-                impact: '150+ user adoption validates demand',
+                impact: 'One-click builds remove the local setup barrier',
               },
               {
                 title: '2. Dual-Deployment Architecture',
                 icon: <RefreshCw className="w-8 h-8 text-primary" />,
-                description: 'Unique contribution demonstrating LFS automation succeeding in both cloud (Firebase + GCP) and local (Windows WSL2) contexts while maintaining reproducibility.',
+                description: 'LFS automation succeeding in both hosted (GitHub Actions) and local (Windows WSL2) contexts while maintaining reproducibility.',
                 impact: 'Transferable to compiler courses & kernel workshops',
               },
               {
                 title: '3. Empirical Cost-Performance Optimization',
                 icon: <BarChart3 className="w-8 h-8 text-primary" />,
-                description: 'Achieved $0.47 per build through aggressive caching, parallel compilation flags (-j4), and optimized Cloud Run container resource allocations.',
+                description: 'Builds run at $0 on GitHub-hosted runners for public repositories, with source/toolchain caching and parallel compilation (-j4).',
                 impact: 'Sustainable for educational institution budgets',
               },
               {
@@ -297,7 +297,7 @@ export default function ResearchPage() {
             <div className="absolute -top-20 -right-20 w-60 h-60 bg-primary/10 rounded-full blur-3xl pointer-events-none" />
             <h2 className="text-3xl sm:text-4xl font-bold mb-6 uppercase tracking-tight">START YOUR LFS JOURNEY TODAY</h2>
             <p className="text-lg sm:text-xl text-gray-300 mb-8 max-w-2xl mx-auto font-light">
-              Experience automated Linux From Scratch with one-click cloud builds or download the native Windows installer
+              Experience automated Linux From Scratch with one-click hosted builds or download the Windows installer
             </p>
             <div className="flex flex-wrap justify-center gap-4">
               <Link href="/build">
@@ -306,7 +306,7 @@ export default function ResearchPage() {
                   whileTap={{ scale: 0.95 }}
                   className="px-8 py-4 bg-primary text-black rounded-xl font-bold uppercase tracking-wider text-xs flex items-center gap-2 hover:bg-primary/90 transition-all"
                 >
-                  Start Cloud Build
+                  Start a Build
                   <ArrowRight className="w-4 h-4" />
                 </motion.button>
               </Link>
