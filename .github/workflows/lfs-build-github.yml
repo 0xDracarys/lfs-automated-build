@@ -1,4 +1,8 @@
 name: LFS Build (GitHub-hosted)
+# run-name carries the build_id so the website status API can match
+# this run exactly via the Actions API display_title (dispatch API
+# returns no run id). build_id charset is enforced by Validate inputs.
+run-name: LFS build ${{ inputs.build_id }}
 
 # GitHub-hosted, $0 LFS build — replaces Cloud Run Jobs + GCS.
 #
@@ -52,13 +56,10 @@ name: LFS Build (GitHub-hosted)
 # file changes lib/job-launch.ts or the live site.
 
 on:
-  # Added 2026-12-12: path-scoped push trigger so a fix push can start a
-  # full build without UI dispatch (Sam authorised autonomous retry).
-  # Only writers can push to main, so no fork/PR risk. Remove after the
-  # build passes if dispatch-only is preferred again.
-  push:
-    paths:
-      - ".github/build-trigger"
+  # SECURITY (F6): workflow_dispatch ONLY. The temporary
+  # .github/build-trigger push trigger (added 2026-12-12 for autonomous
+  # retries) is removed now that hosted builds are proven — a push must
+  # never start a 1h build + Release publish by itself.
   workflow_dispatch:
     inputs:
       build_id:
@@ -96,6 +97,13 @@ on:
 permissions:
   contents: write  # needed for `gh release create`
 
+# SECURITY (F6): one build at a time per build_id; a duplicate dispatch
+# queues instead of racing the same Release tag. Never cancel a running
+# build — it may be an hour in.
+concurrency:
+  group: lfs-build-${{ inputs.build_id }}
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -103,18 +111,51 @@ jobs:
     env:
       BUILD_ID: ${{ inputs.build_id || format('github-auto-{0}', github.run_number) }}
       PROJECT_ID: alfs-bd1e0
+      # SECURITY (F1): every workflow input is passed through env: and
+      # referenced as "$VAR" inside run: blocks. Inputs are NEVER
+      # interpolated directly into shell with ${{ }} — that is the
+      # classic Actions script-injection hole (a crafted targets value
+      # would execute on the runner with contents:write).
+      INPUT_USER_ID: ${{ inputs.user_id }}
+      INPUT_BASIC_TOOLS: ${{ inputs.basic_tools || 'true' }}
+      INPUT_ISO: ${{ inputs.iso || 'true' }}
+      INPUT_TARGETS: ${{ inputs.targets || 'none' }}
+      INPUT_MODE: ${{ inputs.mode || 'smoke' }}
 
     steps:
       - uses: actions/checkout@v4
 
+      # SECURITY (F1): defence in depth — re-validate inputs on the
+      # runner even though the web app allowlists server-side. A direct
+      # API dispatch with a crafted value dies here, before any build.
+      - name: Validate inputs
+        run: |
+          case "$INPUT_BASIC_TOOLS" in true|false) ;; *) echo "Invalid basic_tools: $INPUT_BASIC_TOOLS"; exit 1;; esac
+          case "$INPUT_ISO" in true|false) ;; *) echo "Invalid iso: $INPUT_ISO"; exit 1;; esac
+          case "$INPUT_MODE" in smoke|full) ;; *) echo "Invalid mode: $INPUT_MODE"; exit 1;; esac
+          case "$BUILD_ID" in *[!A-Za-z0-9._-]*) echo "Invalid build_id: $BUILD_ID"; exit 1;; esac
+          if [ -z "$INPUT_TARGETS" ]; then echo "Invalid targets: empty"; exit 1; fi
+          case "$INPUT_TARGETS" in ,*|*,|*,,*) echo "Invalid targets list: $INPUT_TARGETS"; exit 1;; esac
+          if [ "$INPUT_TARGETS" != "none" ]; then
+            OLD_IFS="$IFS"; IFS=','
+            for t in $INPUT_TARGETS; do
+              case "$t" in
+                juice-shop|dvwa|webgoat) ;;
+                *) echo "Invalid target: $t (allowed: juice-shop, dvwa, webgoat, none)"; exit 1;;
+              esac
+            done
+            IFS="$OLD_IFS"
+          fi
+          echo "Inputs validated: targets=$INPUT_TARGETS mode=$INPUT_MODE"
+
       - name: Show runner specs
         run: |
           echo "build_id=$BUILD_ID"
-          echo "user_id=${{ inputs.user_id }}"
-          echo "basic_tools=${{ inputs.basic_tools }}"
-          echo "iso=${{ inputs.iso }}"
-          echo "targets=${{ inputs.targets }}"
-          echo "mode=${{ inputs.mode }}"
+          echo "user_id=$INPUT_USER_ID"
+          echo "basic_tools=$INPUT_BASIC_TOOLS"
+          echo "iso=$INPUT_ISO"
+          echo "targets=$INPUT_TARGETS"
+          echo "mode=$INPUT_MODE"
           echo "--- runner ---"
           whoami
           hostname
@@ -164,18 +205,35 @@ jobs:
             echo "WARNING: only ${FREE_GB} GB free; the build may run out of disk mid-way."
           fi
 
-      # Sources are the tarballs chapter 5 downloads into /mnt/lfs/sources.
+      # Sources cache: TARBALLS ONLY, never extracted trees.
+      # Run #8 (49048797884) failed because the old whole-directory
+      # cache restored the extracted gcc-13.2.0 tree as mutated by
+      # GCC Pass 2 (build-minimal-bootable.sh seds thread_header to
+      # gthr-posix.h in libgcc/Makefile.in and
+      # libstdc++-v3/include/Makefile.in). Chapter 5 then generated
+      # posix gthr headers while configure detected thread model
+      # "single" (Pass 1 is --disable-threads), so <mutex> was empty
+      # and libstdc++ c++20/tzdb.cc failed to compile. Runs #6/#7
+      # were cache misses, so they never saw the poisoned tree.
+      # Caching only archives makes every run extract pristine
+      # sources, exactly like the proven cold runs. Key bumped to
+      # v2 so the poisoned v1 caches are never restored again.
       - name: Cache LFS sources
         if: (inputs.mode || 'full') == 'full'
         uses: actions/cache@v4
         with:
-          path: /mnt/lfs/sources
-          key: lfs-sources-${{ hashFiles('*.sh') }}
+          path: |
+            /mnt/lfs/sources/*.tar.*
+            /mnt/lfs/sources/*.patch
+          key: lfs-sources-v2-${{ hashFiles('*.sh') }}
 
       # Resume cache: chapter 5 records finished packages in
       # /mnt/lfs/.build_progress and skips them on a re-run, so a
       # cached tools tree + progress file can skip already-built
       # toolchain packages. First run is always a full clean build.
+      # Key bumped to v2 with the sources cache (run #8 fix): the
+      # v1 toolchain cache was saved at the end of a full job and
+      # is not trusted as a chapter-5 starting point.
       - name: Cache toolchain
         if: (inputs.mode || 'full') == 'full'
         uses: actions/cache@v4
@@ -183,7 +241,40 @@ jobs:
           path: |
             /mnt/lfs/tools
             /mnt/lfs/.build_progress
-          key: lfs-toolchain-${{ hashFiles('*.sh') }}
+          key: lfs-toolchain-v2-${{ hashFiles('*.sh') }}
+
+      # Fail-fast sanity check after cache restore (run #8 fix):
+      # never start chapter 5 on a poisoned or half-restored tree.
+      # 1. Remove any extracted source trees (only tarballs may
+      #    come from cache; extracted trees may carry mutations
+      #    from later build stages, e.g. the GCC Pass 2 sed).
+      # 2. If the progress file claims Pass 1 packages are built,
+      #    the cross compiler must actually exist and run;
+      #    otherwise discard progress + tools and build clean.
+      - name: Sanity-check restored caches
+        if: (inputs.mode || 'full') == 'full'
+        run: |
+          shopt -s nullglob
+          for d in /mnt/lfs/sources/*/; do
+            echo "Removing extracted source tree from cache: $d"
+            rm -rf "$d"
+          done
+          if [ -f /mnt/lfs/.build_progress ]; then
+            echo "Restored build progress:"
+            cat /mnt/lfs/.build_progress
+            if grep -qx 'gcc-pass1' /mnt/lfs/.build_progress; then
+              if /mnt/lfs/tools/bin/x86_64-lfs-linux-gnu-gcc --version >/dev/null 2>&1; then
+                echo "Cached cross compiler OK:"
+                /mnt/lfs/tools/bin/x86_64-lfs-linux-gnu-gcc --version | head -1
+              else
+                echo "WARNING: progress claims gcc-pass1 but cross compiler is missing/broken; discarding cached toolchain for a clean build."
+                rm -rf /mnt/lfs/tools /mnt/lfs/.build_progress
+                mkdir -p /mnt/lfs/tools
+              fi
+            fi
+          else
+            echo "No restored build progress (clean build)."
+          fi
 
       # Same dependency list as Dockerfile.cloudrun, minus
       # google-cloud-cli (not used here) and minus nodejs/npm
@@ -195,6 +286,8 @@ jobs:
       # candidate on Noble and apt fails with exit code 100 in seconds.
       # If the run log says "E: Package 'libaio1' has no installation candidate",
       # this is the fix. Re-check the log before re-triggering.
+      # dvwa-fix 2026-12-13: re2c + libpng/libjpeg/zlib/libonig dev libs are for
+      # the native PHP build in lfs-vulnbox.sh (gd + mbstring extensions).
       - name: Install build dependencies
         if: (inputs.mode || 'full') == 'full'
         run: |
@@ -203,7 +296,8 @@ jobs:
             bash build-essential gcc g++ make tar gzip xz-utils wget curl \
             ca-certificates gnupg python3 bison flex texinfo gawk bc cpio \
             kmod pkg-config cmake unzip rsync perl libelf-dev libssl-dev \
-            dwarves libaio1t64 libncurses6 libncurses-dev file which xorriso genisoimage
+            dwarves libaio1t64 libncurses6 libncurses-dev file which xorriso genisoimage \
+            re2c libpng-dev libjpeg-dev zlib1g-dev libonig-dev
           sudo rm -rf /var/lib/apt/lists/*
 
       # firebase-admin is needed by the Firestore status step below.
@@ -343,10 +437,12 @@ jobs:
           # Do NOT raise this — it thrashes on 4 cores.
           MAKEFLAGS: -j4
           ENABLE_FULL_BUILD: "true"
-          ENABLE_BASIC_TOOLS: ${{ inputs.basic_tools || 'true' }}
-          ENABLE_ISO_BUILD: ${{ inputs.iso || 'true' }}
-          ENABLE_VULNBOX: ${{ (inputs.targets || 'none') != 'none' }}
-          VULNBOX_PACKAGES: ${{ inputs.targets || 'none' }}
+          # From validated job-level env (see F1 note above); the
+          # ENABLE_VULNBOX boolean is computed in the run block below
+          # from $INPUT_TARGETS, never interpolated here.
+          ENABLE_BASIC_TOOLS: ${{ env.INPUT_BASIC_TOOLS }}
+          ENABLE_ISO_BUILD: ${{ env.INPUT_ISO }}
+          VULNBOX_PACKAGES: ${{ env.INPUT_TARGETS }}
           # No gcloud / gsutil on a hosted runner: skip the gcloud
           # check. Firestore logging inside lfs-build.sh then warns
           # only; the dedicated Firestore step above/below is the
@@ -367,6 +463,12 @@ jobs:
           CFLAGS_FOR_BUILD: "-std=gnu17 -O2"
         run: |
           mkdir -p logs output
+          if [ "$INPUT_TARGETS" = "none" ] || [ -z "$INPUT_TARGETS" ]; then
+            export ENABLE_VULNBOX=false
+          else
+            export ENABLE_VULNBOX=true
+          fi
+          echo "ENABLE_VULNBOX=$ENABLE_VULNBOX VULNBOX_PACKAGES=$VULNBOX_PACKAGES"
           echo "Running lfs-build.sh (full clean build; this takes a long time — hosted jobs have a 6h cap)."
           bash ./lfs-build.sh
 
@@ -410,7 +512,7 @@ jobs:
           # shellcheck disable=SC2086
           gh release create "$TAG" ./output/* \
             --title "LFS build $BUILD_ID" \
-            --notes "GitHub-hosted LFS build (ubuntu-latest, free). build_id=$BUILD_ID, user_id=${{ inputs.user_id }}, basic_tools=${{ inputs.basic_tools }}, iso=${{ inputs.iso }}, targets=${{ inputs.targets }}. Built on GitHub-hosted runner, no Google Cloud." \
+            --notes "GitHub-hosted LFS build (ubuntu-latest, free). build_id=$BUILD_ID, user_id=$INPUT_USER_ID, basic_tools=$INPUT_BASIC_TOOLS, iso=$INPUT_ISO, targets=$INPUT_TARGETS. Built on GitHub-hosted runner, no Google Cloud." \
             || gh release upload "$TAG" ./output/* --clobber
           RELEASE_URL=$(gh release view "$TAG" --json url --jq .url)
           echo "Release URL: $RELEASE_URL"
@@ -421,23 +523,29 @@ jobs:
         if: always() && (inputs.mode || 'full') == 'full'
         env:
           FIREBASE_SERVICE_ACCOUNT_KEY: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_KEY }}
+          # SECURITY (F1): step outcomes/outputs via env:, never
+          # interpolated into the shell below.
+          FULL_BUILD_OUTCOME: ${{ steps.full-build.outcome }}
+          RELEASE_OUTCOME: ${{ steps.release.outcome }}
+          RELEASE_URL_OUT: ${{ steps.release.outputs.release_url }}
+          RELEASE_TAG_OUT: ${{ steps.release.outputs.release_tag }}
         run: |
           DOC_ID="${BUILD_ID#web-}"
-          if [ "${{ steps.full-build.outcome }}" = "success" ] && [ "${{ steps.release.outcome }}" = "success" ]; then
+          if [ "$FULL_BUILD_OUTCOME" = "success" ] && [ "$RELEASE_OUTCOME" = "success" ]; then
             STATUS="COMPLETED"
-            RELEASE_URL="${{ steps.release.outputs.release_url }}"
-            RELEASE_TAG="${{ steps.release.outputs.release_tag }}"
+            RELEASE_URL="$RELEASE_URL_OUT"
+            RELEASE_TAG="$RELEASE_TAG_OUT"
             ERROR_MSG=""
-          elif [ "${{ steps.full-build.outcome }}" = "success" ]; then
+          elif [ "$FULL_BUILD_OUTCOME" = "success" ]; then
             STATUS="FAILED"
             RELEASE_URL=""
             RELEASE_TAG=""
-            ERROR_MSG="Build compiled but the GitHub Release step (${{ steps.release.outcome }}) did not succeed"
+            ERROR_MSG="Build compiled but the GitHub Release step ($RELEASE_OUTCOME) did not succeed"
           else
             STATUS="FAILED"
             RELEASE_URL=""
             RELEASE_TAG=""
-            ERROR_MSG="GitHub-hosted build failed (full-build outcome: ${{ steps.full-build.outcome }})"
+            ERROR_MSG="GitHub-hosted build failed (full-build outcome: $FULL_BUILD_OUTCOME)"
           fi
           echo "Final status: $STATUS"
           node helpers/update-github-build-status.js "$DOC_ID" "$STATUS" "$RELEASE_URL" "$RELEASE_TAG" "$ERROR_MSG"
