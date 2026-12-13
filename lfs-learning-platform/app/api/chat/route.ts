@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { rateLimit, callerKey } from '@/lib/rate-limit';
 import { getRealAnswer } from '@/lib/services/ai-enhanced';
 
 interface AIRequest {
@@ -19,6 +20,17 @@ const conversations: Map<string, Array<{ role: string; content: string }>> = new
 
 export async function POST(request: NextRequest) {
   try {
+    // SECURITY (F4): per-IP throttle. This endpoint is intentionally
+    // public (lesson chat widget sends no auth token), so it is
+    // rate-limited by caller IP instead of requireUid — see README
+    // in security-fix-20261213 for the auth decision still needed.
+    if (!rateLimit(`chat:${callerKey(request)}`, 30, 60 * 60 * 1000)) {
+      return NextResponse.json(
+        { error: 'Rate limit reached. Try again later.' },
+        { status: 429 }
+      );
+    }
+
     const body = (await request.json()) as AIRequest;
     const { query, context, conversationId } = body;
 
