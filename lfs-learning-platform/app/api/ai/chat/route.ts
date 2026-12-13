@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { rateLimit, callerKey } from '@/lib/rate-limit';
 
 // This is a placeholder API route for Vertex AI integration
 // To use this, you need to:
@@ -27,6 +28,17 @@ When answering:
 
 export async function POST(request: NextRequest) {
   try {
+    // SECURITY (F4): per-IP throttle. This endpoint is intentionally
+    // public (lesson chat widget sends no auth token), so it is
+    // rate-limited by caller IP instead of requireUid — see README
+    // in security-fix-20261213 for the auth decision still needed.
+    if (!rateLimit(`ai-chat:${callerKey(request)}`, 30, 60 * 60 * 1000)) {
+      return NextResponse.json(
+        { error: 'Rate limit reached. Try again later.' },
+        { status: 429 }
+      );
+    }
+
     const body = await request.json();
     const { query, context } = body;
 
