@@ -102,6 +102,14 @@ export async function launchLfsJob(
   }
 }
 
+/** The only practice targets that exist. Single source of truth for the
+ *  server-side allowlist; the workflow re-validates the same list. */
+export const ALLOWED_TARGETS: ReadonlySet<string> = new Set([
+  'juice-shop',
+  'dvwa',
+  'webgoat',
+]);
+
 /** Map a body's `features` (or legacy booleans) into flags. */
 export function flagsFromRequest(
   body: {
@@ -121,6 +129,12 @@ export function flagsFromRequest(
     email,
     basicTools: body.features?.basicTools ?? body.enableBasicTools ?? true,
     iso: body.features?.iso ?? body.enableIso ?? true,
-    targets: Array.isArray(t) ? t.filter(x => typeof x === 'string' && x.length < 24) : [],
+    // SECURITY (F1): strict allowlist. targets flows into the GitHub
+    // workflow inputs and the build shell; anything not on this list is
+    // dropped, never passed through. 'none' is the empty-selection marker
+    // the dispatcher sends, so it is not kept as a target here.
+    targets: Array.isArray(t)
+      ? [...new Set(t.filter((x): x is string => typeof x === 'string' && ALLOWED_TARGETS.has(x)))]
+      : [],
   };
 }
