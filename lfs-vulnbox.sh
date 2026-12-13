@@ -204,22 +204,22 @@ if [ "$has_dvwa" = true ]; then
         fi
     fi
 
-    log "--- DVWA: PHP 8.2 (compiling; mysqli via bundled mysqlnd) ---"
+    log "--- DVWA: PHP 8.4 (compiling; mysqli via bundled mysqlnd) ---"
     if [ ! -x "$LFS/usr/bin/php-cgi" ]; then
-        if download "php-8.2.13.tar.xz" \
-            "https://www.php.net/distributions/php-8.2.13.tar.xz" \
-            "https://github.com/php/php-src/archive/refs/tags/php-8.2.13.tar.gz"; then
+        if download "php-8.4.15.tar.xz" \
+            "https://www.php.net/distributions/php-8.4.15.tar.xz" \
+            "https://github.com/php/php-src/archive/refs/tags/php-8.4.15.tar.gz"; then
             # Always start from a clean tree: a failed attempt leaves a
             # config.cache that poisons retries (same lesson as glibc).
-            rm -rf "$SRC/php-8.2.13" "$SRC/php-src-php-8.2.13"
-            run tar -xf "$SRC/php-8.2.13.tar.xz" -C "$SRC"
+            rm -rf "$SRC/php-8.4.15" "$SRC/php-src-php-8.4.15"
+            run tar -xf "$SRC/php-8.4.15.tar.xz" -C "$SRC"
             # cd in the PARENT shell (a ( cd … ) test if would only move the
             # subshell — v3.1 lesson: ./configure then ran from the wrong cwd).
             prev_dir="$(pwd)"
-            if [ -d "$SRC/php-8.2.13" ] && cd "$SRC/php-8.2.13"; then
-                php_dir="$SRC/php-8.2.13"
-            elif [ -d "$SRC/php-src-php-8.2.13" ] && cd "$SRC/php-src-php-8.2.13"; then
-                php_dir="$SRC/php-src-php-8.2.13"
+            if [ -d "$SRC/php-8.4.15" ] && cd "$SRC/php-8.4.15"; then
+                php_dir="$SRC/php-8.4.15"
+            elif [ -d "$SRC/php-src-php-8.4.15" ] && cd "$SRC/php-src-php-8.4.15"; then
+                php_dir="$SRC/php-src-php-8.4.15"
             else
                 php_dir=""
             fi
@@ -238,22 +238,56 @@ if [ "$has_dvwa" = true ]; then
                 # linker read the LFS libc.so script ("C compiler cannot
                 # create executables"). Clear them for this build only.
                 _SAV_CPPFLAGS="${CPPFLAGS:-}"; _SAV_LDFLAGS="${LDFLAGS:-}"
-                _SAV_PKGCFG="${PKG_CONFIG_PATH:-}"
+                _SAV_PKGCFG="${PKG_CONFIG_PATH:-}"; _SAV_CFLAGS="${CFLAGS:-}"
                 unset CPPFLAGS LDFLAGS PKG_CONFIG_PATH
-                ./configure --prefix=/usr --disable-all \
-                    --enable-cli --enable-cgi --enable-session --enable-filter --enable-mysqli \
-                    --enable-pdo --with-pdo-mysql=mysqlnd \
-                    --without-pcre-jit --without-libxml --without-pear \
-                    >> "$BUILDLOG" 2>&1 \
-                    && run make -j4 \
+                # dvwa-fix 2026-12-13: run #7 shipped NO php-cgi at all and the
+                # failure was swallowed by warn(). Root causes fixed here:
+                # (a) PHP 8.2.13 predates host GCC 15 — bumped to 8.4.15 and
+                #     pin gnu17 + downgrade GCC15-hardened errors explicitly
+                #     instead of inheriting whatever the workflow exports.
+                # (b) --enable-mysqli is NOT a real flag (configure warned
+                #     "unrecognized options" and built NO mysqli — DVWA would
+                #     fatal even with php-cgi present). Correct: --with-mysqli.
+                # (c) DVWA also wants gd (captcha) + mbstring; both need host
+                #     dev libs (workflow apt: libpng-dev libjpeg-dev
+                #     zlib1g-dev libonig-dev). If configure rejects them
+                #     (deps missing), fall back to the minimal set so php-cgi
+                #     + mysqli still ship.
+                export CFLAGS="-std=gnu17 -O2 -Wno-error=implicit-function-declaration -Wno-error=incompatible-pointer-types -Wno-error=implicit-int"
+                php_configure() {
+                    ./configure --prefix=/usr --disable-all \
+                        --enable-cli --enable-cgi --enable-session --enable-filter \
+                        --with-mysqli=mysqlnd --enable-pdo --with-pdo-mysql=mysqlnd \
+                        --enable-mbstring --enable-gd --with-jpeg \
+                        --without-pcre-jit --without-libxml --without-pear \
+                        >> "$BUILDLOG" 2>&1
+                }
+                php_configure_minimal() {
+                    ./configure --prefix=/usr --disable-all \
+                        --enable-cli --enable-cgi --enable-session --enable-filter \
+                        --with-mysqli=mysqlnd --enable-pdo --with-pdo-mysql=mysqlnd \
+                        --without-pcre-jit --without-libxml --without-pear \
+                        >> "$BUILDLOG" 2>&1
+                }
+                if ! php_configure; then
+                    warn "php full configure failed (gd/mbstring deps?) - retrying minimal"
+                    # distclean after a failed configure leaves a tree whose
+                    # Makefile has "No rule to make target 'cli'" (verified
+                    # locally 2026-12-13) — re-extract a clean tree instead.
+                    cd "$SRC" && rm -rf "$php_dir" \
+                        && tar -xf "$SRC/php-8.4.15.tar.xz" -C "$SRC" >> "$BUILDLOG" 2>&1 \
+                        && cd "$php_dir" \
+                        && php_configure_minimal || warn "php minimal configure failed"
+                fi
+                run make -j4 \
                     && run make DESTDIR="$LFS" INSTALL_ROOT="$LFS" install \
                     || warn "php build/install failed"
                 # NOTE: PHP's build system ignores DESTDIR — it stages through
                 # INSTALL_ROOT instead. Without it, `make install` writes to the
                 # HOST's /usr/bin and the LFS tree gets nothing.
                 CPPFLAGS="${_SAV_CPPFLAGS}"; LDFLAGS="${_SAV_LDFLAGS}"
-                PKG_CONFIG_PATH="${_SAV_PKGCFG}"
-                export CPPFLAGS LDFLAGS PKG_CONFIG_PATH
+                PKG_CONFIG_PATH="${_SAV_PKGCFG}"; CFLAGS="${_SAV_CFLAGS}"
+                export CPPFLAGS LDFLAGS PKG_CONFIG_PATH CFLAGS
                 # php.ini for sessions/uploads (DVWA needs one to behave).
                 # Production variant: warnings/errors go to the log, not into
                 # pages — displayed warnings break DVWA's header() redirects.
@@ -267,9 +301,12 @@ if [ "$has_dvwa" = true ]; then
                 warn "php source dir missing (extract failed?)"
             fi
         fi
-        # ship host-only deps of the built binaries (same rules as mysqld)
-        for bin in "$LFS/usr/bin/php-cgi" "$LFS/usr/bin/php"; do
-            [ -x "$bin" ] || continue
+        # ship host-only deps of the built binaries (same rules as mysqld).
+        # dvwa-fix: recurse into shipped libs too — gd pulls libpng/libjpeg/
+        # libz, mbstring pulls libonig; direct-NEEDED-only shipping leaves
+        # transitive deps behind and php-cgi dies at exec in the guest.
+        ship_needed_recursive() {
+            local target="$1" soname found d
             while read -r soname; do
                 case "$soname" in
                     libc.so*|libm.so*|libdl*|libpthread*|librt*|ld-linux*) continue ;;
@@ -279,10 +316,26 @@ if [ "$has_dvwa" = true ]; then
                 for d in /usr/lib/x86_64-linux-gnu /lib/x86_64-linux-gnu /usr/lib /lib; do
                     [ -e "$d/$soname" ] && { found="$d/$soname"; break; }
                 done
-                [ -n "$found" ] && cp -aL "$found" "$LFS/usr/lib/$soname" 2>>"$BUILDLOG"
-            done < <(objdump -p "$bin" 2>/dev/null | awk '/NEEDED/{print $2}')
+                if [ -n "$found" ]; then
+                    cp -aL "$found" "$LFS/usr/lib/$soname" 2>>"$BUILDLOG"
+                    ship_needed_recursive "$LFS/usr/lib/$soname"
+                else
+                    log "warn: $target needs $soname but host lacks it"
+                fi
+            done < <(objdump -p "$target" 2>/dev/null | awk '/NEEDED/{print $2}')
+        }
+        for bin in "$LFS/usr/bin/php-cgi" "$LFS/usr/bin/php"; do
+            [ -x "$bin" ] && ship_needed_recursive "$bin"
         done
-        [ -x "$LFS/usr/bin/php-cgi" ] && log "✅ PHP 8.2 (cli + fastcgi)" || warn "php missing"
+        # dvwa-fix: never again ship silently without PHP. Verify binary AND
+        # mysqli (native binary runs on the build host), dump the build log
+        # tail to stdout so the Actions log shows the real error.
+        if [ -x "$LFS/usr/bin/php-cgi" ] && "$LFS/usr/bin/php" -m 2>/dev/null | grep -qi '^mysqli$'; then
+            log "✅ PHP 8.4 (cli + fastcgi + mysqli verified)"
+        else
+            warn "PHP BROKEN: php-cgi or mysqli missing - last 60 build-log lines:"
+            tail -n 60 "$BUILDLOG" 2>/dev/null | sed 's/^/[php-build-log] /'
+        fi
     else log "✓ PHP already installed"; fi
 
     log "--- DVWA: lighttpd 1.4.74 (compiling) ---"
@@ -538,10 +591,19 @@ if [ -x /opt/mysql/bin/mysqld ] && [ -d /opt/dvwa ]; then
     want 3307 "MariaDB" "127.0.0.1:3307 (db dvwa)"
     # DVWA logs in as user dvwa (see config.inc.php): make sure it exists.
     # Idempotent: safe on every boot, first or fiftieth.
+    # dvwa-fix 2026-12-13: this ran immediately after launching mysqld,
+    # before it accepted connections — first boot always warned "could not
+    # ensure the dvwa database user". Wait for the port first. Also create
+    # dvwa@127.0.0.1 (DVWA connects via TCP, host matching may not map it
+    # to localhost) and the dvwa database itself. Root: try socket, then TCP.
     if [ -x /opt/mysql/bin/mariadb ]; then
-        /opt/mysql/bin/mariadb -h 127.0.0.1 -P 3307 -u root \
-            -e "CREATE USER IF NOT EXISTS 'dvwa'@'localhost' IDENTIFIED BY 'vulpass'; GRANT ALL PRIVILEGES ON *.* TO 'dvwa'@'localhost'; FLUSH PRIVILEGES;" \
-            >/dev/null 2>&1 || warn "could not ensure the dvwa database user"
+        _w=0; while [ $_w -lt 30 ]; do port_open 3307 && break; sleep 2; _w=$((_w+1)); done
+        DVWA_SQL="CREATE DATABASE IF NOT EXISTS dvwa; CREATE USER IF NOT EXISTS 'dvwa'@'localhost' IDENTIFIED BY 'vulpass'; CREATE USER IF NOT EXISTS 'dvwa'@'127.0.0.1' IDENTIFIED BY 'vulpass'; GRANT ALL PRIVILEGES ON dvwa.* TO 'dvwa'@'localhost'; GRANT ALL PRIVILEGES ON dvwa.* TO 'dvwa'@'127.0.0.1'; FLUSH PRIVILEGES;"
+        if ! /opt/mysql/bin/mariadb -u root -e "$DVWA_SQL" >/dev/null 2>&1; then
+            /opt/mysql/bin/mariadb -h 127.0.0.1 -P 3307 -u root -e "$DVWA_SQL" \
+                >/dev/null 2>&1 || warn "could not ensure the dvwa database user" \
+                "see /root/.mysqld.log; try: /opt/mysql/bin/mariadb -u root"
+        fi
     fi
 
     # DVWA is a PHP application: without php-cgi there is nothing to serve, and
