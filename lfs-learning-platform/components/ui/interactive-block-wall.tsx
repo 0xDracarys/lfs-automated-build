@@ -1,9 +1,12 @@
 "use client";
 
 import React, { useEffect, useRef } from "react";
+import { usePathname } from "next/navigation";
 
 export default function InteractiveBlockWall() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const pathname = usePathname();
+  const hoverDisabled = pathname?.startsWith("/build") ?? false;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -18,7 +21,7 @@ export default function InteractiveBlockWall() {
     // Professor Martas, 21 Oct: motion must never sit behind readable text
     // while it animates. With reduced motion the wall is drawn exactly once —
     // a static backdrop — and the cursor never moves it.
-    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reduceMotion = hoverDisabled || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     // Mouse tracking with smooth lerp
     const targetMouse = { x: width * 0.7, y: height * 0.4 };
@@ -128,7 +131,7 @@ export default function InteractiveBlockWall() {
       window.removeEventListener("touchmove", handleTouchMove);
       window.removeEventListener("resize", handleResize);
     };
-  }, []);
+  }, [hoverDisabled]);
 
   return (
     <canvas
